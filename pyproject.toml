@@ -9,6 +9,9 @@ requires-python = ">=3.9"
 readme = "README.md"
 dynamic = ["version"]
 
+[project.scripts]
+ionbus-build = "ionbus_build.release:main"
+
 [project.optional-dependencies]
 release = ["build", "twine", "packaging"]
 

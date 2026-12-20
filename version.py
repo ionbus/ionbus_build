@@ -80,18 +80,14 @@ def get_version(
     """Resolve and write the version for the distribution in pyproject.toml."""
     if sys.version_info < (3, 11):
         raise RuntimeError("Building packages requires Python 3.11 or later.")
-    import tomllib
+    from .release.config import load_config
 
     root = Path(project_root).resolve()
     target = (root / version_file).resolve()
     if Path(version_file).is_absolute() or not target.is_relative_to(root):
         raise ValueError("version_file must be relative to the project root")
-    with (root / "pyproject.toml").open("rb") as stream:
-        config = tomllib.load(stream)
-    name = _key(config["project"]["name"])
-    settings = (
-        config.get("tool", {}).get("ionbus-build", {}).get("version", {})
-    )
+    config = load_config(root)
+    name = _key(config.name)
     version = os.environ.get(f"IONBUS_BUILD_VERSION_{name}")
     if version is None and _key(os.environ.get("PKG_NAME", "")) == name:
         version = os.environ.get("PKG_VERSION")
@@ -99,7 +95,7 @@ def get_version(
         if (root / ".git").exists() and Path(
             _git(root, "rev-parse", "--show-toplevel")
         ).resolve() == root:
-            version = _checkout_version(root, settings.get("tag_prefix", ""))
+            version = _checkout_version(root, config.policy.tag_prefix)
         else:
             version = _archive_version(root, target)
     if version is None:

@@ -23,7 +23,7 @@ get_version = import_module("ionbus_build.version").get_version
 setup(
     script_name="setup.py",
     version=get_version(project_root=root),
-    packages=["ionbus_build"],
+    packages=["ionbus_build", "ionbus_build.release"],
     package_dir={"ionbus_build": "."},
     include_package_data=False,
 )

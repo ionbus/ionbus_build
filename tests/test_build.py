@@ -17,6 +17,7 @@ def test_bootstrap(tmp_path: Path) -> None:
     checkout.mkdir()
     for name in (
         "__init__.py",
+        "__main__.py",
         "tags.py",
         "version.py",
         "setup.py",
@@ -26,6 +27,7 @@ def test_bootstrap(tmp_path: Path) -> None:
         "ionbus_build_design.md",
     ):
         shutil.copy(root / name, checkout)
+    shutil.copytree(root / "release", checkout / "release")
     env = os.environ.copy()
     for key in (
         "PYTHONPATH",
@@ -62,6 +64,11 @@ def test_bootstrap(tmp_path: Path) -> None:
     wheel = tmp_path / f"ionbus_build-{version}-py3-none-any.whl"
     with zipfile.ZipFile(wheel) as result:
         assert "ionbus_build/_version.py" in result.namelist()
+        assert "ionbus_build/release/cli.py" in result.namelist()
+        entry = f"ionbus_build-{version}.dist-info/entry_points.txt"
+        assert b"ionbus-build = ionbus_build.release:main" in result.read(
+            entry
+        )
         assert "ionbus_build/setup.py" not in result.namelist()
     subprocess.run(
         [

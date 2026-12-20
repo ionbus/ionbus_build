@@ -1,29 +1,128 @@
 # IonBus Build
 
-Calculate versions from commit subjects and resolve build metadata.
-See the [design](https://github.com/ionbus/ionbus_build/blob/main/ionbus_build_design.md)
-for the planned release workflow.
-The release CLI currently supports read-only previews.
+IonBus Build is a build helper for Python projects that use Git and
+setuptools. It gives your wheel, source distribution and installed package
+the same version without requiring you to edit a version string before
+each release. You can use it in any project, including non-IonBus packages.
 
-```python
-from ionbus_build.tags import next_version
+Suppose you tag a clean commit `1.2.3`. Running `python -m build` produces
+version `1.2.3`. One commit later, the same command produces a development
+version such as `1.2.4.dev1+gabc123`. A wheel built from the source archive
+keeps that version even when Git is unavailable.
 
-assert next_version("1.2.3.4", "Improve caching #minor") == "1.3.0.0"
+**What runs today?** The helper resolves versions during real builds and
+editable installs. The optional `ionbus-build release` command previews
+a release. It never creates tags, builds packages, pushes or uploads.
+Use your existing release process to perform those steps.
+
+## Add it to a setuptools project
+
+Use Python 3.11 or later for builds and release previews. A project that
+only uses the helper at build time can still ship wheels for older Python
+versions. The standalone tag API supports Python 3.9 and later.
+
+The example uses a distribution named `example-tools` with Python code in
+`src/example_tools/`. Start with an existing package directory containing
+`__init__.py` and a project-level `README.md`. Run commands from the project root.
+
+### 1. Declare the build dependency
+
+Merge these settings into `pyproject.toml`. Keep your other build
+requirements, package discovery settings and project metadata. Remove
+any fixed `[project].version` or competing version provider.
+
+```toml
+[build-system]
+requires = ["setuptools>=71", "wheel", "ionbus-build"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "example-tools"
+readme = "README.md"
+dynamic = ["version"]
 ```
 
-The tag API targets Python 3.9+. Building requires Python 3.11+.
-Run `python -m pytest -q` from the checkout. The reference tests use
-IonBus Utils when available. The package itself has no runtime dependencies.
+The build frontend installs `ionbus-build` in the isolated build
+environment. Your users do not need it at runtime unless
+your code imports its APIs. If you use a private package index, make sure
+the build environment can obtain the helper there.
 
-Tests and CLI previews work under any checkout name. For Pyright and ty,
-use a checkout named `ionbus_build` so both can resolve the flat package
-from its parent directory.
+If you are testing an unreleased checkout, install its wheel and the
+other build requirements in a disposable environment. Use
+`python -m build --no-isolation` in the consuming project so the build
+uses that local installation.
 
-For a local build before the first tag, set a package-specific development
-version for the build process.
+### 2. Supply the version to setuptools
+
+In `setup.py`, pass the result of `get_version()` to `setup()`. Preserve
+existing arguments such as `packages` and `package_dir`.
+
+```python
+from setuptools import setup
+from ionbus_build.version import get_version
+
+setup(version=get_version(version_file="src/example_tools/_version.py"))
+```
+
+The function returns the version and writes a Python file containing
+`__version__`. If your repository root is itself the package directory,
+use `get_version()` with its default path, `_version.py`.
+
+- Add `/src/example_tools/_version.py` to `.gitignore` so a build does
+  not make the next build look dirty. For the flat layout use `/_version.py`.
+- Include the generated file in the wheel and source distribution.
+  If you maintain a `MANIFEST.in`, add `include src/example_tools/_version.py`.
+- To expose `example_tools.__version__`, import it from `._version` in
+  `__init__.py`. If you also import from an unbuilt checkout, handle the
+  missing file as shown in the [agent guide](https://github.com/ionbus/ionbus_build/blob/main/README_AI.md).
+
+### 3. Build and verify
+
+Install the build frontend in your development environment. If your
+repository already has a reachable version tag, build directly.
 
 ```bash
-IONBUS_BUILD_VERSION_IONBUS_BUILD=0.0.1.0.dev0+g0000000 python -m build
+python -m pip install build
+python -m build
+```
+
+For a first local build **before any version tag exists**, supply a
+one-command override. This example uses a POSIX shell.
+
+```bash
+IONBUS_BUILD_VERSION_EXAMPLE_TOOLS=0.1.0.dev0+g0000000 python -m build
+```
+
+Look in `dist/` for a wheel and a source archive with the same version.
+Install the wheel in a fresh environment and check its metadata.
+
+```bash
+python -m pip install dist/example_tools-*.whl
+python -c "from importlib.metadata import version; print(version('example-tools'))"
+```
+
+Use the exact wheel filename if the directory contains several versions.
+
+## How the build gets its version
+
+`get_version()` uses the first applicable source in this order.
+
+1. A package-specific override. Uppercase the distribution name, replace
+   runs of `-`, `.` or `_` with one underscore and prepend
+   `IONBUS_BUILD_VERSION_`. Scope it to the build that needs it.
+2. Conda's `PKG_VERSION` when `PKG_NAME` matches the distribution after
+   normalization. Use the same version when rendering your Conda recipe.
+3. Git when the project root is the checkout root. The default expects
+   numeric tags such as `1.2.3`, `1.2.3.4` or `1.2.3rc2`.
+4. The source distribution's `PKG-INFO` outside a checkout. A copied
+   `_version.py` alone is insufficient.
+
+For tags such as `v1.2.3`, add this optional table to `pyproject.toml`.
+The Git tag keeps the prefix and the package version omits it.
+
+```toml
+[tool.ionbus-build.version]
+tag_prefix = "v"
 ```
 
 ## Local builds and editable installs
@@ -41,39 +140,54 @@ The hash identifies the commit. Different local edits can produce the
 same version. For release candidates, development builds advance the RC
 number, so editing `1.2.3rc2` gives `1.2.3rc3.dev0+gabc123.dirty`.
 
-In each consuming repository, ignore the generated version file at the
-path passed to `get_version()`. For example, use `/_version.py` for the
-default or `/src/example_package/_version.py` for that nested layout.
-Otherwise the first build can make subsequent builds appear dirty.
+## Choose the next release version
+
+Development builds count commits from the nearest reachable matching tag.
+Release planning separately reads the **subject of the HEAD commit**.
+For example, `Fix rounding #bugfix` advances `1.2.3.4` to `1.2.3.5`.
+
+| Subject marker | From `1.2.3` | From `1.2.3.4` |
+| --- | --- | --- |
+| `#major` | `2.0.0` | `2.0.0.0` |
+| `#minor` | `1.3.0` | `1.3.0.0` |
+| `#inc` or no marker | `1.2.4` | `1.2.4.0` |
+| `#bugfix` or `#patch` | `1.2.4` | `1.2.3.5` |
+| `#rc` | `1.2.4rc1` | `1.2.4.0rc1` |
+
+During an RC cycle, an unmarked commit advances `1.2.4rc1` to `1.2.4rc2`.
+Use `#prod` to promote it to `1.2.4`. Use an explicit version to switch
+release lines. Unknown markers fail by default. Numeric references such
+as `#123` are ignored.
+
+You can also calculate versions without invoking setuptools or changing Git.
+
+```python
+from ionbus_build.tags import next_version
+
+assert next_version("1.2.3.4", "Improve caching #minor") == "1.3.0.0"
+```
 
 ## Preview a release
 
-Use an active Python 3.11+ environment with the release extra installed.
-Run `python .` at the checkout root, regardless of the directory name.
-For a commit already tagged, preview the existing version as follows.
+Install the optional tools in the active environment, then choose the
+command that matches the state of your project.
 
 ```bash
-python . release build --dry-run
+python -m pip install "ionbus-build[release]"
 ```
 
-On the next untagged commit, preview the automatic increment. A subject
-without a version marker advances `0.0.0.0` to `0.0.1.0`.
+| Goal | Command from the consuming repository root |
+| --- | --- |
+| Pick a first version | `ionbus-build release build --tag --version 0.1.0 --dry-run` |
+| Calculate a new tag from HEAD | `ionbus-build release build --tag --dry-run` |
+| Reuse the tag already on HEAD | `ionbus-build release build --dry-run` |
+| Check saved artifacts for an upload | `ionbus-build release send --dry-run` |
+| Preview a new tag, build and upload | `ionbus-build release all --tag --dry-run` |
 
-```bash
-python . release all --tag --dry-run
-```
-
-For a repository with no previous tags, use an explicit starting version
-such as `--tag --version 0.0.1.0`. Versions below 1 are supported.
-
-After installation, use `ionbus-build release` from the consuming project.
-Use `--tag` alone for automatic increments after the first release. Omit
-`--tag` to plan a build or upload of the existing tag on HEAD.
-
-```bash
-ionbus-build release build --tag --dry-run
-ionbus-build release send --dry-run
-```
+Use `build-pip`, `send-pip`, `build-conda` or `send-conda` to limit the
+preview to one package format. Combined modes skip Conda if the recipe
+is absent. Conda previews check for `conda-build` or `anaconda-client`
+as appropriate.
 
 All modes require `--dry-run`. A blocked check returns a nonzero status.
 Local build previews work offline. Publishing previews query the current
@@ -87,8 +201,7 @@ The default release branch is `main` on `origin`. Set `branch` and `remote`
 in `[tool.ionbus-build]` to change them. The `ionbus` profile defaults to
 `conda_recipe = "conda-recipe"`, `conda_channels = ["ionbus", "conda-forge"]`
 and `anaconda_user = "ionbus"`. List multi-output names in `conda_outputs`.
-Combined modes skip Conda when the recipe is absent. Use the optional
-`[tool.ionbus-build.version]` table for the policy in the design.
+The default profile uses `conda-forge` and has no upload account.
 
 ## Release safeguards
 
@@ -102,10 +215,21 @@ Combined modes skip Conda when the recipe is absent. Use the optional
 - `build-conda --allow-dirty` reserves `dist/conda-local/` for local
   test packages. Upload plans search only `dist/conda/`.
 - All other release previews require a clean tree.
-- Outside Git, unpacked source archives need `PKG-INFO` unless
-  an explicit package-specific override or matching Conda version applies.
 
 Wheel planning currently supports pure-Python `py3-none-any` wheels only.
+
+## Working on IonBus Build itself
+
+This repository bootstraps from its own source. It does not declare
+itself as a build dependency. From the checkout root, run
+`python -m pytest -q` for tests or `python . release build --tag --dry-run` to
+preview a new release. Use the default `ionbus_build` checkout name
+for Pyright and ty.
+
+See the [agent guide](https://github.com/ionbus/ionbus_build/blob/main/README_AI.md)
+for migration and verification steps and the
+[design](https://github.com/ionbus/ionbus_build/blob/main/ionbus_build_design.md)
+for planned features.
 
 ## License
 

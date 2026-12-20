@@ -17,11 +17,11 @@ from ..tags import (
     VersionConflictError,
     _git,
     _head_tag,
+    _increment_from_head,
     _parse,
     _previous_tag,
-    next_version_from_git,
 )
-from .config import Config
+from .config import Config, ConfigurationError
 
 
 @dataclass(frozen=True)
@@ -31,6 +31,7 @@ class ReleaseTag:
     tag: str
     version: str
     create: bool
+    notice: str | None = None
 
 
 def plan_tag(
@@ -39,17 +40,18 @@ def plan_tag(
     create: bool,
     version: str | None = None,
     allow_downgrade: bool = False,
+    commit: str | None = None,
 ) -> ReleaseTag:
     """Resolve a release, keeping Git spelling separate from version order."""
     root = config.root
     prefix = config.policy.tag_prefix
-    commit = _git(root, "rev-parse", "HEAD")
+    commit = commit or _git(root, "rev-parse", "HEAD")
     current = _head_tag(root, prefix)
     if allow_downgrade and not version:
-        raise ValueError("--allow-downgrade requires --version")
+        raise ConfigurationError("--allow-downgrade requires --version")
     if not create:
         if version is not None:
-            raise ValueError("--version requires --tag")
+            raise ConfigurationError("--version requires --tag")
         if not current:
             raise NoPreviousTagError("No release tag on HEAD. Use --tag.")
         return ReleaseTag(
@@ -67,8 +69,12 @@ def plan_tag(
                 "First release requires --tag --version X"
             ) from exc
         previous = None
+    notice = None
     if version is None:
-        version = next_version_from_git(root, policy=config.policy)
+        assert previous is not None
+        version, notice = _increment_from_head(root, previous, config.policy)
+    elif not _VERSION.fullmatch(version):
+        version = version.removeprefix(prefix)
     _parse(version, "")
     proposed = Version(version)
     if str(proposed) != version:
@@ -76,12 +82,10 @@ def plan_tag(
     tag = prefix + version
     _git(root, "check-ref-format", f"refs/tags/{tag}")
     for existing in _git(root, "tag", "--list").splitlines():
-        for spelling in {prefix, "", "v"}:
-            bare = existing.removeprefix(spelling)
-            if _VERSION.fullmatch(bare) and Version(bare) == proposed:
-                raise VersionConflictError(
-                    f"Equivalent release already exists: {existing}"
-                )
+        if _equivalent(existing, prefix, proposed):
+            raise VersionConflictError(
+                f"Equivalent release already exists: {existing}"
+            )
     if (
         previous
         and proposed < Version(previous.removeprefix(prefix))
@@ -91,43 +95,95 @@ def plan_tag(
             f"Downgrade from {previous} requires --version "
             "and --allow-downgrade"
         )
-    return ReleaseTag(commit, previous, tag, version, True)
+    return ReleaseTag(commit, previous, tag, version, True, notice)
 
 
-def verify_remote(config: Config, commit: str) -> str:
-    """Use a live ref and local commit graph without fetching or pushing."""
-    target = f"{config.remote}/{config.branch}"
+def _equivalent(existing: str, prefix: str, proposed: Version) -> bool:
+    for spelling in {prefix, "", "v"}:
+        bare = existing.removeprefix(spelling)
+        if _VERSION.fullmatch(bare) and Version(bare) == proposed:
+            return True
+    return False
 
-    def git(*args: str) -> subprocess.CompletedProcess[str]:
-        try:
-            return subprocess.run(
-                ["git", "-C", str(config.root), *args],
-                env={
-                    **os.environ,
-                    "GIT_TERMINAL_PROMPT": "0",
-                    "GIT_NO_LAZY_FETCH": "1",
-                },
-                capture_output=True,
-                text=True,
-                timeout=20,
-                check=False,
-            )
-        except (OSError, subprocess.TimeoutExpired) as exc:
-            raise GitCommandError(f"Cannot verify {target}") from exc
 
-    ref = f"refs/heads/{config.branch}"
-    result = git("ls-remote", "--heads", "--exit-code", config.remote, ref)
-    # Never echo remote diagnostics, which may include credentials.
+def _remote_git(
+    config: Config, *args: str
+) -> subprocess.CompletedProcess[str]:
+    """Avoid prompts and never include remote diagnostics in errors."""
+    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_NO_LAZY_FETCH": "1"}
+    if "GIT_SSH_COMMAND" not in env and "GIT_SSH" not in env:
+        env["GIT_SSH_COMMAND"] = "ssh -o BatchMode=yes"
+    try:
+        return subprocess.run(
+            ["git", "-C", str(config.root), *args],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=20,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise GitCommandError(f"Cannot verify {config.remote}") from exc
+
+
+def _check_remote_tags(
+    config: Config, refs: dict[str, str], plan: ReleaseTag
+) -> None:
+    proposed = Version(plan.version)
+    for ref, oid in refs.items():
+        if not ref.startswith("refs/tags/") or ref.endswith("^{}"):
+            continue
+        name = ref.removeprefix("refs/tags/")
+        if not _equivalent(name, config.policy.tag_prefix, proposed):
+            continue
+        # ls-remote emits a second, peeled entry for annotated tags.
+        target = refs.get(ref + "^{}", oid)
+        if not plan.create and name == plan.tag and target == plan.commit:
+            continue
+        raise VersionConflictError(
+            f"Equivalent remote release already exists: {name}"
+        )
+
+
+def verify_remote(
+    config: Config,
+    commit: str,
+    *,
+    plan: ReleaseTag | None = None,
+    branch: str | None = None,
+    allow_unpushed: bool = False,
+) -> str:
+    """Check live tag collisions even when branch reachability is waived."""
+    branch = config.branch if branch is None else branch
+    if not branch and not allow_unpushed:
+        raise GitCommandError("Detached HEAD has no remote branch to verify")
+    target = f"{config.remote}/{branch}"
+    ref = f"refs/heads/{branch}"
+    result = _remote_git(
+        config, "ls-remote", config.remote, ref, "refs/tags/*"
+    )
     if result.returncode:
+        raise GitCommandError(
+            f"Cannot verify live branch or tags on {target}"
+        )
+    refs = {}
+    for line in result.stdout.splitlines():
+        oid, _, name = line.partition("\t")
+        if (
+            not name
+            or len(oid) not in (40, 64)
+            or any(c not in "0123456789abcdef" for c in oid)
+        ):
+            raise GitCommandError(f"Invalid reply for {target}")
+        refs[name] = oid
+    if plan:
+        _check_remote_tags(config, refs, plan)
+    if allow_unpushed:
+        return "Remote tags checked. Branch ancestry bypassed."
+    if ref not in refs:
         raise GitCommandError(f"Cannot verify live branch {target}")
-    tip, _, name = result.stdout.strip().partition("\t")
-    if (
-        name != ref
-        or len(tip) not in (40, 64)
-        or any(c not in "0123456789abcdef" for c in tip)
-    ):
-        raise GitCommandError(f"Invalid reply for {target}")
-    check = git("merge-base", "--is-ancestor", commit, tip)
+    tip = refs[ref]
+    check = _remote_git(config, "merge-base", "--is-ancestor", commit, tip)
     if check.returncode == 1:
         raise GitCommandError(f"HEAD is not reachable from {target}")
     if check.returncode:

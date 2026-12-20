@@ -249,12 +249,22 @@ def next_version_from_git(
     if tag := _head_tag(repo_dir, policy.tag_prefix):
         raise AlreadyTaggedError(f"HEAD already tagged {tag}")
     previous = _previous_tag(repo_dir, policy.tag_prefix)
-    subject = _git(repo_dir, "log", "-1", "--format=%s")
-    if len(
-        _git(repo_dir, "log", "-1", "--format=%P").split()
-    ) > 1 and not _markers(subject, policy):
-        warnings.warn(
-            "Merge subject has no version marker. Using default progression.",
-            stacklevel=2,
+    version, notice = _increment_from_head(repo_dir, previous, policy)
+    if notice:
+        warnings.warn(notice, stacklevel=2)
+    return version
+
+
+def _increment_from_head(
+    repo: str | Path, previous: str, policy: VersionPolicy
+) -> tuple[str, str | None]:
+    """Reuse the selected tag and let each caller present merge notices."""
+    parents, _, subject = _git(
+        repo, "log", "-1", "--format=%P%n%s"
+    ).partition("\n")
+    notice = None
+    if len(parents.split()) > 1 and not _markers(subject, policy):
+        notice = (
+            "Merge subject has no version marker. Using default progression."
         )
-    return next_version(previous, subject, policy=policy)
+    return next_version(previous, subject, policy=policy), notice

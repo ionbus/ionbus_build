@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import ast
 import os
 import re
 import sys
@@ -12,6 +11,7 @@ from pathlib import Path
 from .tags import (
     InvalidTagError,
     NoPreviousTagError,
+    VersionConflictError,
     VersionNotFoundError,
     _git,
     _head_tag,
@@ -28,7 +28,7 @@ def _key(name: str) -> str:
     return re.sub(r"[-_.]+", "_", name).upper()
 
 
-def _archive_version(root: Path, target: Path) -> str | None:
+def _archive_version(root: Path) -> str | None:
     info = root / "PKG-INFO"
     if info.is_file():
         value = (
@@ -36,24 +36,16 @@ def _archive_version(root: Path, target: Path) -> str | None:
         )
         if value:
             return str(value)
-    if target.is_file():
-        for node in ast.parse(target.read_text(encoding="utf-8")).body:
-            if (
-                isinstance(node, ast.Assign)
-                and any(
-                    isinstance(t, ast.Name) and t.id == "__version__"
-                    for t in node.targets
-                )
-                and isinstance(node.value, ast.Constant)
-                and isinstance(node.value.value, str)
-            ):
-                return node.value.value
     return None
 
 
 def _checkout_version(root: Path, prefix: str) -> str:
     exact = _head_tag(root, prefix)
     if exact:
+        if _git(root, "--no-optional-locks", "status", "--porcelain"):
+            raise VersionConflictError(
+                "Cannot infer a release version from a dirty tagged checkout"
+            )
         return exact.removeprefix(prefix)
     try:
         tag = _previous_tag(root, prefix)
@@ -97,7 +89,7 @@ def get_version(
         ).resolve() == root:
             version = _checkout_version(root, config.policy.tag_prefix)
         else:
-            version = _archive_version(root, target)
+            version = _archive_version(root)
     if version is None:
         raise VersionNotFoundError(f"No version for {name}")
     if not _BUILD.fullmatch(version):

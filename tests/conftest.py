@@ -2,13 +2,18 @@
 
 from __future__ import annotations
 
+import runpy
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+root = Path(__file__).resolve().parents[1]
+runpy.run_path(str(root / "__main__.py"))
+# The optional legacy suite also compares against a sibling checkout.
+if (root.parent / "ionbus_utils").is_dir():
+    sys.path.insert(0, str(root.parent))
 
 
 def git(path: Path, *args: str) -> str:

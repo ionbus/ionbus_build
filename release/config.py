@@ -8,9 +8,19 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from ..tags import MarkerMatching, UnknownMarker, VersionPolicy, VersionRules
+from ..tags import (
+    IonBusBuildError,
+    MarkerMatching,
+    UnknownMarker,
+    VersionPolicy,
+    VersionRules,
+)
 
 _NAME = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9_.-]*[A-Za-z0-9])?")
+
+
+class ConfigurationError(IonBusBuildError, ValueError):
+    """Invalid project metadata or release settings."""
 
 
 @dataclass(frozen=True)
@@ -29,9 +39,9 @@ class Config:
 
 def _table(value: Any, section: str, keys: set[str]) -> dict[str, Any]:
     if not isinstance(value, dict):
-        raise TypeError(f"{section} must be a TOML table")
+        raise ConfigurationError(f"{section} must be a TOML table")
     if unknown := value.keys() - keys:
-        raise ValueError(
+        raise ConfigurationError(
             f"Unknown {section} settings: {', '.join(sorted(unknown))}"
         )
     return value
@@ -39,16 +49,16 @@ def _table(value: Any, section: str, keys: set[str]) -> dict[str, Any]:
 
 def _name(value: Any, field: str) -> str:
     if not isinstance(value, str) or not _NAME.fullmatch(value):
-        raise ValueError(f"Invalid {field}")
+        raise ConfigurationError(f"Invalid {field}")
     return value
 
 
 def _names(values: Any, field: str) -> tuple[str, ...]:
     if not isinstance(values, list) or not values:
-        raise ValueError(f"{field} must be a nonempty array of names")
+        raise ConfigurationError(f"{field} must be a nonempty array of names")
     result = tuple(_name(v, field) for v in values)
     if len(set(result)) != len(result):
-        raise ValueError(f"Duplicate {field}")
+        raise ConfigurationError(f"Duplicate {field}")
     return result
 
 
@@ -66,17 +76,24 @@ def _policy(value: Any) -> VersionPolicy:
             or ".lock/" in prefix
         )
     ):
-        raise ValueError("Invalid tag_prefix")
+        raise ConfigurationError("Invalid tag_prefix")
     ignore = raw.get("ignore_issue_references", True)
     if not isinstance(ignore, bool):
-        raise TypeError("ignore_issue_references must be a boolean")
-    return VersionPolicy(
-        rules=VersionRules(raw.get("rules", "standard")),
-        tag_prefix=prefix,
-        marker_matching=MarkerMatching(raw.get("marker_matching", "exact")),
-        unknown_markers=UnknownMarker(raw.get("unknown_markers", "raise")),
-        ignore_issue_references=ignore,
-    )
+        raise ConfigurationError("ignore_issue_references must be a boolean")
+    try:
+        return VersionPolicy(
+            rules=VersionRules(raw.get("rules", "standard")),
+            tag_prefix=prefix,
+            marker_matching=MarkerMatching(
+                raw.get("marker_matching", "exact")
+            ),
+            unknown_markers=UnknownMarker(
+                raw.get("unknown_markers", "raise")
+            ),
+            ignore_issue_references=ignore,
+        )
+    except ValueError as exc:
+        raise ConfigurationError(str(exc)) from exc
 
 
 def load_config(root: Path) -> Config:
@@ -89,14 +106,19 @@ def load_config(root: Path) -> Config:
 
     root = root.resolve()
     with (root / "pyproject.toml").open("rb") as stream:
-        data = tomllib.load(stream)
+        try:
+            data = tomllib.load(stream)
+        except tomllib.TOMLDecodeError as exc:
+            raise ConfigurationError(
+                f"Invalid pyproject.toml: {exc}"
+            ) from exc
     project = data.get("project")
     if not isinstance(project, dict):
-        raise TypeError("Missing [project] table")
+        raise ConfigurationError("Missing [project] table")
     name = _name(project.get("name"), "project.name")
     tool = data.get("tool", {})
     if not isinstance(tool, dict):
-        raise TypeError("Expected a [tool] table")
+        raise ConfigurationError("Expected a [tool] table")
     cfg = _table(
         tool.get("ionbus-build", {}),
         "ionbus-build",
@@ -114,13 +136,13 @@ def load_config(root: Path) -> Config:
     )
     profile = cfg.get("profile", "default")
     if profile not in ("default", "ionbus"):
-        raise ValueError("Expected profile 'default' or 'ionbus'")
+        raise ConfigurationError("Expected profile 'default' or 'ionbus'")
     ionbus = profile == "ionbus"
     module = cfg.get("import_name", name.replace("-", "_"))
     if not isinstance(module, str) or not all(
         x.isidentifier() for x in module.split(".")
     ):
-        raise ValueError("Invalid import_name")
+        raise ConfigurationError("Invalid import_name")
     recipe = cfg.get("conda_recipe", "conda-recipe")
     if (
         not isinstance(recipe, str)
@@ -128,14 +150,16 @@ def load_config(root: Path) -> Config:
         or Path(recipe).is_absolute()
         or not (root / recipe).resolve().is_relative_to(root)
     ):
-        raise ValueError("conda_recipe must be a path within the project")
+        raise ConfigurationError(
+            "conda_recipe must be a path within the project"
+        )
     account = cfg.get("anaconda_user", "ionbus" if ionbus else None)
     channels = ["ionbus", "conda-forge"] if ionbus else ["conda-forge"]
     branch = cfg.get("branch", "main")
     if not isinstance(branch, str) or not all(
         _NAME.fullmatch(part) for part in branch.split("/")
     ):
-        raise ValueError("Invalid branch")
+        raise ConfigurationError("Invalid branch")
     return Config(
         root,
         name,

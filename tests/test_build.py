@@ -24,9 +24,12 @@ def test_bootstrap(tmp_path: Path) -> None:
         "pyproject.toml",
         "README.md",
         "MANIFEST.in",
-        "ionbus_build_design.md",
+        "LICENSE",
     ):
         shutil.copy(root / name, checkout)
+    (checkout / "ionbus_build_design.md").touch()
+    (checkout / "archive").mkdir()
+    (checkout / "archive/iurp_feedback.md").touch()
     shutil.copytree(root / "release", checkout / "release")
     env = os.environ.copy()
     for key in (
@@ -36,6 +39,12 @@ def test_bootstrap(tmp_path: Path) -> None:
         "IONBUS_BUILD_VERSION_IONBUS_BUILD",
     ):
         env.pop(key, None)
+    subprocess.run(
+        [sys.executable, ".", "release", "--help"],
+        cwd=checkout,
+        env=env,
+        check=True,
+    )
     version = "1.0.0rc2"
     subprocess.run(
         [sys.executable, "-m", "build", "--sdist", "--no-isolation"],
@@ -45,7 +54,13 @@ def test_bootstrap(tmp_path: Path) -> None:
     )
     archive = checkout / "dist" / f"ionbus_build-{version}.tar.gz"
     with tarfile.open(archive) as source:
-        assert f"ionbus_build-{version}/_version.py" in source.getnames()
+        names = source.getnames()
+        assert f"ionbus_build-{version}/_version.py" in names
+        assert f"ionbus_build-{version}/LICENSE" in names
+        assert not any(
+            name.endswith(("iurp_feedback.md", "ionbus_build_design.md"))
+            for name in names
+        )
     subprocess.run(
         [
             sys.executable,
@@ -65,7 +80,10 @@ def test_bootstrap(tmp_path: Path) -> None:
     with zipfile.ZipFile(wheel) as result:
         assert "ionbus_build/_version.py" in result.namelist()
         assert "ionbus_build/release/cli.py" in result.namelist()
-        entry = f"ionbus_build-{version}.dist-info/entry_points.txt"
+        info = f"ionbus_build-{version}.dist-info"
+        assert f"{info}/licenses/LICENSE" in result.namelist()
+        assert b"License-Expression: MIT" in result.read(f"{info}/METADATA")
+        entry = f"{info}/entry_points.txt"
         assert b"ionbus-build = ionbus_build.release:main" in result.read(
             entry
         )

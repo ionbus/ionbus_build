@@ -11,9 +11,9 @@ from importlib.util import find_spec
 from pathlib import Path
 
 from .. import __version__
-from ..tags import GitCommandError, IonBusBuildError, _git
+from ..tags import IonBusBuildError, _git
 from ..version import _key
-from .config import Config, load_config
+from .config import Config, ConfigurationError, load_config
 
 MODES = (
     "all",
@@ -44,7 +44,10 @@ def _parser() -> argparse.ArgumentParser:
     cmd.add_argument(
         "--tag", action="store_true", help="Plan a new local release tag"
     )
-    cmd.add_argument("--version", help="Explicit bare version for --tag")
+    cmd.add_argument(
+        "--version",
+        help="Version for --tag, optionally including the configured prefix",
+    )
     cmd.add_argument(
         "--allow-downgrade",
         action="store_true",
@@ -53,7 +56,7 @@ def _parser() -> argparse.ArgumentParser:
     cmd.add_argument(
         "--any-branch",
         action="store_true",
-        help="Bypass local branch check only",
+        help="Check the current branch against its remote counterpart",
     )
     cmd.add_argument(
         "--allow-unpushed",
@@ -124,6 +127,7 @@ def _artifacts(
             )
             uploads.append(f"python -m twine upload {wheel} {source} (PyPI)")
     if conda:
+        directory = "dist/conda-local" if args.allow_dirty else "dist/conda"
         if building:
             channels = " ".join(f"-c {name}" for name in config.channels)
             commands.append(
@@ -142,7 +146,7 @@ def _artifacts(
             print("Anaconda.org login and authorization unverified")
         for name in config.outputs:
             pattern = f"{name}-{version}-*"
-            print(f"Conda artifact: dist/conda/<subdir>/{pattern}")
+            print(f"Conda artifact: {directory}/<subdir>/{pattern}")
             if not building:
                 files = [
                     p
@@ -171,9 +175,11 @@ def _preview(config: Config, args: argparse.Namespace) -> int:
 
     root = config.root
     if Path(_git(root, "rev-parse", "--show-toplevel")).resolve() != root:
-        raise ValueError("Run from the project's Git root")
+        raise ConfigurationError("Run from the project's Git root")
     if args.allow_dirty and (args.mode != "build-conda" or args.tag):
-        raise ValueError("--allow-dirty requires build-conda without --tag")
+        raise ConfigurationError(
+            "--allow-dirty requires build-conda without --tag"
+        )
     sending = args.mode == "all" or args.mode.startswith("send")
     errors = []
     prefix = os.environ.get("VIRTUAL_ENV") or os.environ.get("CONDA_PREFIX")
@@ -201,40 +207,59 @@ def _preview(config: Config, args: argparse.Namespace) -> int:
         )
     if dirty and not args.allow_dirty:
         errors.append("Release requires a clean Git tree")
-    tag = plan_tag(
-        config,
-        create=args.tag,
-        version=args.version,
-        allow_downgrade=args.allow_downgrade,
-    )
-    print(
-        f"HEAD: {tag.commit[:12]}; current release: {tag.previous or 'none'}"
-    )
-    print(f"Release version: {tag.version}; tag: {tag.tag}")
-    if sending:
-        print(
-            "After publication, manually run: "
-            f"git push {config.remote} {tag.tag}"
+    commit = _git(root, "rev-parse", "HEAD")
+    try:
+        tag = plan_tag(
+            config,
+            create=args.tag,
+            commit=commit,
+            version=args.version,
+            allow_downgrade=args.allow_downgrade,
         )
-    if tag.create:
+    except IonBusBuildError as exc:
+        errors.append(str(exc))
+        tag = None
+    if tag:
         print(
-            f"Would run: git tag -a {shlex.quote(tag.tag)} "
-            f"-m 'auto-tag {tag.tag}' {tag.commit}"
+            f"HEAD: {tag.commit[:12]}; "
+            f"current release: {tag.previous or 'none'}"
         )
+        print(f"Release version: {tag.version}; tag: {tag.tag}")
+        if tag.notice:
+            print(f"WARNING: {tag.notice}")
+        if tag.create:
+            print(
+                f"Would run: git tag -a {shlex.quote(tag.tag)} "
+                f"-m 'auto-tag {tag.tag}' {tag.commit}"
+            )
     if args.allow_downgrade:
         print("WARNING: downgrade override enabled")
     if sending:
         if args.allow_unpushed:
-            print("WARNING: remote verification bypassed (--allow-unpushed)")
-        else:
-            try:
-                print(f"Remote: {verify_remote(config, tag.commit)}")
-            except GitCommandError as exc:
-                errors.append(str(exc))
+            print("WARNING: remote ancestry bypassed (--allow-unpushed)")
+        try:
+            status = verify_remote(
+                config,
+                commit,
+                plan=tag,
+                branch=branch if args.any_branch else config.branch,
+                allow_unpushed=args.allow_unpushed,
+            )
+            print(f"Remote: {status}")
+        except IonBusBuildError as exc:
+            errors.append(str(exc))
     else:
         print("Remote: skipped for local build")
-    _artifacts(config, args, tag.version, errors)
-    if _git(root, "rev-parse", "HEAD") != tag.commit:
+    if tag:
+        _artifacts(config, args, tag.version, errors)
+        if sending:
+            print(
+                "After publication, manually run: "
+                f"git push {config.remote} {tag.tag}"
+            )
+    else:
+        print("SKIP: artifact and upload planning require a valid version")
+    if _git(root, "rev-parse", "HEAD") != commit:
         errors.append("HEAD changed during preview")
     for error in errors:
         print(f"BLOCKED: {error}", file=sys.stderr)
@@ -247,10 +272,12 @@ def run(argv: list[str]) -> int:
     try:
         return _preview(load_config(Path.cwd()), args)
     except ModuleNotFoundError as exc:
+        if exc.name not in {"packaging", "build", "twine"}:
+            raise
         print(
             f"Missing {exc.name}. Install ionbus-build[release].",
             file=sys.stderr,
         )
-    except (IonBusBuildError, TypeError, ValueError, OSError) as exc:
+    except (IonBusBuildError, OSError) as exc:
         print(f"BLOCKED: {exc}", file=sys.stderr)
     return 1

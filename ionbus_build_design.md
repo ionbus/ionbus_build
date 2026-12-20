@@ -108,9 +108,10 @@ builds need no duplicate prefix or distribution name in `setup.py`.
 3. Treat the project as a Git checkout only when its resolved root
    equals the resolved result of `git rev-parse --show-toplevel`. This
    includes Git submodules. Use the exact matching tag on HEAD, removing
-   the configured prefix. Reject ambiguous matches.
-4. Outside a project checkout, use the unpacked sdist's `PKG-INFO` or
-   bundled version file. Ignore tags from any enclosing repository.
+   the configured prefix. Reject ambiguous matches and refuse to infer
+   a release version from a dirty tagged checkout.
+4. Outside a project checkout, require the unpacked sdist's `PKG-INFO`.
+   Ignore tags from any enclosing repository.
    Never reuse a stale generated version in a development checkout.
 5. In an untagged project checkout, derive a development version from
    the nearest reachable release. Ignore commit markers. Increment the
@@ -415,6 +416,8 @@ including its handling of ignored increments during an RC cycle.
 ### Explicit versions and downgrades
 
 Use `--tag --version X` for the first release without a prior tag.
+Accept either a bare version or a version with the configured prefix.
+Apply that prefix exactly once when constructing the Git tag.
 Use `--version` to leave an RC cycle without promoting it first. For
 example, from `1.2.3rc2`, either `--version 1.3.0` or
 `--version 1.3.0rc1` bypasses automatic marker calculation.
@@ -558,7 +561,8 @@ ionbus-build release all --tag --dry-run
   proposed versions, expected artifact names, planned commands and
   destinations. It separates checks that passed from checks that need a
   future build. It never creates tags, cleans directories, builds or
-  uploads.
+  uploads. Report independent blockers together and mark checks that
+  require a missing version as skipped.
 - Keep package-specific tests outside the tool until a workflow needs
   hooks.
 
@@ -572,10 +576,15 @@ A stale local tracking reference alone is insufficient. If the tip is
 unavailable locally, report that a fetch is needed. Dry runs never fetch
 or modify refs.
 
-Fail closed if reachability cannot be established. Allow an explicit
-`--allow-unpushed` override and display the bypass prominently.
-`--any-branch` alone does not waive the remote check. Report remote status
-in publishing dry runs. Never push automatically. After publication,
+With `--any-branch`, verify the current branch against the same branch
+on the remote. Fail closed on detached HEAD or unknown ancestry unless
+`--allow-unpushed` explicitly waives the ancestry check. Display the
+bypass prominently. Always check remote tags for equivalent versions
+before publishing, even when ancestry is waived. Permit an existing
+remote tag only when reusing that exact name on the same commit. Compare
+the peeled commit of annotated tags. Do not fetch or prompt for SSH
+credentials. Report remote status in publishing dry runs. Never push
+automatically. After publication,
 print the exact command using the actual remote and tag, for example
 `git push origin 1.5.0.0`.
 
@@ -604,6 +613,7 @@ checking which files succeeded before retrying.
 
 ### Artifact handling
 
+- Initially support pure-Python `py3-none-any` wheels only.
 - For Python builds use `python -m build` with the existing setuptools
   fallback. Select the exact wheel and source archive for the distribution
   and version. Accept either hyphenated or underscored source archive
@@ -616,7 +626,8 @@ checking which files succeeded before retrying.
   and when building. Copy the verified package to `dist/conda/<subdir>/`
   before cleaning up. A later `send` or `send-conda` verifies and uploads
   that saved package. Cleaning Python build output leaves `dist/conda/`
-  alone.
+  alone. Reserve `dist/conda-local/` for `--allow-dirty` builds. Exclude
+  this directory from all upload searches.
 
 ### Flapi's multi-output Conda recipe
 
@@ -799,6 +810,7 @@ saved Conda artifact after temporary build cleanup.
    checks, remove the fixed environment and replace the `0.0.0` import
    fallback with `"unknown"`.
 
-## Remaining publication decision
+## Publication metadata
 
-Confirm the license for IonBus Build before publishing it for external use.
+Use the MIT license. Include the license and README in distributions.
+Keep internal design and review documents in the repository.

@@ -295,3 +295,102 @@ def test_keyring_token_stays_out_of_output(
     lookup.assert_called_once_with(publish.PYPI, "__token__")
     assert env["TWINE_PASSWORD"] == "sensitive"
     assert "sensitive" not in capsys.readouterr().out
+
+
+def test_push_only_release_after_all_uploads(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A same-named branch and other annotated tags must stay local."""
+    with (project / "pyproject.toml").open("a") as stream:
+        stream.write('remote="upstream"\n')
+    git(project, "commit", "-am", "Release #inc")
+    remote = project.with_name(project.name + ".git")
+    git(project, "clone", "--bare", "-q", str(project), str(remote))
+    git(project, "remote", "add", "upstream", str(remote))
+    git(project, "branch", "1.0.1")
+    git(project, "config", "push.followTags", "true")
+    git(project, "tag", "-a", "local-note", "-m", "local", "HEAD~1")
+    args = ["release", "all", "--tag", "--push"]
+    assert run([*args, "--dry-run"]) == 0
+    preview = capsys.readouterr().out
+    assert "git push --no-follow-tags upstream refs/tags/1.0.1" in preview
+    assert not git(project, "tag", "--list", "1.0.1")
+    assert git(remote, "tag") == "1.0.0"
+    python_files(project)
+    files = artifacts.verify_python(
+        load_config(project), "1.0.1", project / "dist"
+    )
+    uploaded = []
+
+    def client(cmd: list[str], **kwargs: object) -> str:
+        if "upload" in cmd:
+            assert git(remote, "tag") == "1.0.0"
+            uploaded.append(Path(cmd[-1]))
+        return ""
+
+    with (
+        patch(
+            "ionbus_build.release.execute.build_python", return_value=files
+        ),
+        patch.object(publish, "_quiet", client),
+    ):
+        assert run(args) == 0
+    assert uploaded == list(files)
+    assert git(remote, "tag").splitlines() == ["1.0.0", "1.0.1"]
+    assert git(remote, "branch", "--list", "1.0.1") == ""
+    assert git(remote, "rev-parse", "refs/tags/1.0.1") == git(
+        project, "rev-parse", "refs/tags/1.0.1"
+    )
+
+
+@pytest.mark.parametrize("failure", ["upload", "push", "none", "manual"])
+def test_push_after_send(
+    project: Path, failure: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    recipe(project, ["base"])
+    remote = project.with_name(project.name + ".git")
+    git(remote, "tag", "-d", "1.0.1")
+    python_files(project)
+    conda_file(project / "dist/conda", "base")
+    if failure == "push":
+        git(
+            project,
+            "remote",
+            "set-url",
+            "--push",
+            "origin",
+            str(project / "missing"),
+        )
+
+    def client(cmd: list[str], **kwargs: object) -> str:
+        if "whoami" in cmd:
+            return "Username: tester"
+        if "upload" in cmd:
+            assert git(remote, "tag") == "1.0.0"
+            if failure == "upload" and cmd[-1].endswith(".tar.gz"):
+                raise IonBusBuildError("last upload failed")
+        return ""
+
+    with (
+        patch.object(publish, "_quiet", client),
+        patch("shutil.which", return_value="installed"),
+    ):
+        args = ["release", "send"]
+        if failure != "manual":
+            args.append("--push")
+        assert run(args) == int(failure in {"upload", "push"})
+    assert git(project, "tag", "--list", "1.0.1") == "1.0.1"
+    assert bool(git(remote, "tag", "--list", "1.0.1")) == (failure == "none")
+    if failure == "push":
+        error = capsys.readouterr().err
+        assert "Publication succeeded" in error
+        assert (
+            "git push --no-follow-tags origin refs/tags/1.0.1:refs/tags/1.0.1"
+            in error
+        )
+
+
+def test_no_push_on_build(project: Path) -> None:
+    with patch("ionbus_build.release.execute.execute") as execute:
+        assert run(["release", "build", "--push"]) == 1
+        execute.assert_not_called()

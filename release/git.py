@@ -1,8 +1,9 @@
-"""Local release tags and read-only remote verification."""
+"""Release tags, remote verification and optional post-publication push."""
 
 from __future__ import annotations
 
 import os
+import shlex
 import subprocess
 from dataclasses import dataclass
 
@@ -231,3 +232,40 @@ def create_tag(config: Config, plan: ReleaseTag, branch: str) -> None:
             f"{exc}. Created local tag {plan.tag}. Inspect it before manual recovery: git tag -d {plan.tag}"
         ) from exc
     print(f"Created local tag {plan.tag}")
+
+
+def _push_args(config: Config, plan: ReleaseTag) -> tuple[str, ...]:
+    # Avoid both a same-named branch and any configured push.followTags.
+    ref = f"refs/tags/{plan.tag}"
+    return "push", "--no-follow-tags", config.remote, f"{ref}:{ref}"
+
+
+def push_command(config: Config, plan: ReleaseTag) -> str:
+    """Use the same refspec for the preview, execution and recovery."""
+    return shlex.join(["git", *_push_args(config, plan)])
+
+
+def push_tag(
+    config: Config, plan: ReleaseTag, branch: str, *, allow_unpushed: bool
+) -> None:
+    """Push the verified release tag only after successful publication."""
+    try:
+        check_checkout(config, plan, branch, False)
+        verify_remote(
+            config,
+            plan.commit,
+            plan=plan,
+            branch=branch,
+            allow_unpushed=allow_unpushed,
+        )
+        result = _remote_git(config, *_push_args(config, plan))
+        if result.returncode:
+            raise GitCommandError(
+                f"Git push exited with status {result.returncode}"
+            )
+    except (IonBusBuildError, OSError) as exc:
+        raise GitCommandError(
+            f"Publication succeeded but the tag push was not confirmed. {exc}. "
+            f"Check the remote and retry only the push: {push_command(config, plan)}"
+        ) from exc
+    print(f"Published and pushed tag {plan.tag} to {config.remote}")

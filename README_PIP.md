@@ -62,8 +62,13 @@ assert next_version("1.2.3.4", "Fix rounding #bugfix") == "1.2.3.5"
 For release automation on Python 3.11+, install `ionbus-build[release]`.
 Run `ionbus-build release build --tag --dry-run` to preview a release.
 Omit `--dry-run` to create the local tag and build packages. The separate
-`send` command publishes verified files. Install Conda tools separately
-for projects with a Conda recipe.
+`send` command publishes verified files. Add `--push` to `send` or `all`
+to push the release tag only after all requested uploads succeed.
+Install Conda tools separately for projects with a Conda recipe.
+
+Preview the full workflow with `ionbus-build release all --tag --push --dry-run`.
+See [Build and publish](https://github.com/ionbus/ionbus_build#build-and-publish)
+for manual pushes and recovery after a failed upload or tag push.
 
 See the [setup and versioning guide](https://github.com/ionbus/ionbus_build/blob/main/README.md)
 for first builds, prefixed tags, Conda and release previews.

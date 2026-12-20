@@ -50,6 +50,11 @@ def _parser() -> argparse.ArgumentParser:
         help="Create and verify an annotated local tag",
     )
     cmd.add_argument(
+        "--push",
+        action="store_true",
+        help="Push only the release tag after all requested uploads succeed",
+    )
+    cmd.add_argument(
         "--version",
         help="Version for --tag, optionally including the configured prefix",
     )
@@ -196,7 +201,7 @@ def _artifacts(
 
 def _release(config: Config, args: argparse.Namespace) -> int:
     from .execute import Steps, execute
-    from .git import plan_tag, verify_remote
+    from .git import plan_tag, push_command, push_tag, verify_remote
 
     root = config.root
     if Path(_git(root, "rev-parse", "--show-toplevel")).resolve() != root:
@@ -209,6 +214,8 @@ def _release(config: Config, args: argparse.Namespace) -> int:
         args.mode, (root / config.recipe / "meta.yaml").is_file()
     )
     sending = steps.sending
+    if args.push and not sending:
+        raise ConfigurationError("--push requires all or a send mode")
     errors = []
     prefix = os.environ.get("VIRTUAL_ENV") or os.environ.get("CONDA_PREFIX")
     print(
@@ -296,7 +303,9 @@ def _release(config: Config, args: argparse.Namespace) -> int:
     frontend = twine = False
     if tag:
         frontend, twine = _artifacts(config, args, tag.version, steps, errors)
-        if sending and args.dry_run:
+        if sending and args.push:
+            print(f"Planned after publication: {push_command(config,tag)}")
+        elif sending and args.dry_run:
             print(
                 "After publication, manually run: "
                 f"git push {config.remote} {tag.tag}"
@@ -322,7 +331,9 @@ def _release(config: Config, args: argparse.Namespace) -> int:
         frontend=frontend,
         twine=twine,
     )
-    if sending:
+    if args.push:
+        push_tag(config, tag, branch, allow_unpushed=args.allow_unpushed)
+    elif sending:
         print(f"Published. Push manually: git push {config.remote} {tag.tag}")
     return 0
 

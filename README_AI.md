@@ -210,13 +210,23 @@ pushing or publishing. For an authorized release, verify the intended
 commit and version first. Reuse an existing tag without `--tag`.
 Check the reported Anaconda.org login and target account. Confirmed
 uploads go to Conda first and then PyPI. If execution stops, check the
-services before retrying any file. Git pushes are always separate.
+services before retrying any file. Tags stay local by default.
+With explicit permission to push the release tag, add `--push` to `all` or
+the final `send`, `send-pip` or `send-conda` step. Preview with the same
+flags and `--dry-run`. If the push fails after publication, check the
+remote and retry only the printed Git command.
 
 ## Maintain IonBus Build itself
 
 This repository is a special case. Its `setup.py` loads the local helper
 directly to avoid a circular build dependency. Keep that bootstrap here. For
 ordinary consumers use the public import shown above.
+
+When migrating a consumer, link its maintainer docs to the
+[shared release guide](https://github.com/ionbus/ionbus_build#build-and-publish).
+Keep only project-specific instructions there. For IonBus Build itself,
+use `python . release all --tag --push --dry-run` to preview the checkout's
+CLI even when the installed version lacks `--push`.
 
 - `tags.py` owns tag discovery, standard rules and legacy compatibility.
   Preserve the Python 3.9 import boundary and avoid release dependencies.

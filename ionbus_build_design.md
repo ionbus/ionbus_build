@@ -208,7 +208,7 @@ python -m ionbus_utils.git_utils.auto_tag .
 
 The legacy command creates an annotated tag and pushes tags by default.
 Keep that behavior, including `--name-only`, `--debug` and
-`--throw-on-failure`. The new release command should keep tags local.
+`--throw-on-failure`. The new release command keeps tags local by default.
 Both commands can share the calculation without sharing push behavior.
 
 ### Public API in `ionbus_build.tags`
@@ -360,7 +360,7 @@ a new release. A later build or upload can reuse its own verified tag.
 | Conflicting version markers | Raise `RuntimeError` as intended. | Raise `VersionConflictError`. |
 | Three-part versions | Preserve the `RuntimeError` for `#bugfix` on `1.2.3`. | Support a three-part mapping where `#bugfix` increments the patch component. |
 | Git lookup | Preserve `None` when `get_latest_tag` receives empty output from a failed lookup. | `next_version_from_git` raises `NoPreviousTagError` for a missing tag and `GitCommandError` for Git failures. |
-| Publishing tags | The legacy CLI runs `git push --tags`. | Never push automatically. |
+| Publishing tags | The legacy CLI runs `git push --tags`. | Push the release tag only with `--push`. |
 
 **One intentional correction.** Conflicting markers such as `#minor #bugfix`
 currently cause an accidental `AttributeError` because the diagnostic reads
@@ -561,9 +561,9 @@ ionbus-build release all --tag --dry-run
 
 - Keep the existing modes and flags (`all`,
   `build`, `send`, `build-pip`, `send-pip`, `build-conda`, `send-conda`,
-  `--tag`, `--any-branch`, `--allow-dirty`). `release.sh` and
-  `release.bat` become thin wrappers that check `python` exists, keep the
-  optional Bash `ENV_NAME` override, and invoke the shared command.
+  `--tag`, `--push`, `--any-branch`, `--allow-dirty`). Consumers call
+  `ionbus-build release` directly. The bootstrap wrappers in IonBus Build
+  itself invoke the checkout with `python . release`.
 - Check that Python belongs to the active environment. Require a clean
   tree on `main` by default. Allow `--any-branch` to override the branch
   check. Restrict `--allow-dirty` to local `build-conda` without `--tag`.
@@ -600,10 +600,18 @@ bypass prominently. Always check remote tags for equivalent versions
 before publishing, even when ancestry is waived. Permit an existing
 remote tag only when reusing that exact name on the same commit. Compare
 the peeled commit of annotated tags. Do not fetch or prompt for SSH
-credentials. Report remote status in publishing dry runs. Never push
-automatically. After publication,
-print the exact command using the actual remote and tag, for example
-`git push origin 1.5.0.0`.
+credentials. Report remote status in publishing dry runs. By default,
+print the manual push command after publication.
+
+Maintain the shared release instructions in
+[Build and publish](README.md#build-and-publish). Migrated repositories
+link there and document their own prerequisites locally.
+
+Accept `--push` only with `all` or a send mode. After all requested uploads
+succeed, recheck HEAD, the local tag and remote state. Push just the
+release tag with a fully qualified refspec and `--no-follow-tags`.
+A dry run only prints the plan. If pushing fails, return a failure status
+and print the command to retry without repeating successful uploads.
 
 Check credential availability before uploading. For PyPI, report whether
 a token or keyring credential was found and label upload authorization
@@ -757,9 +765,10 @@ exhaustion. Test explicit exits from RC cycles, rejected and
 authorized downgrades, a missing explicit version and a duplicate tag
 on another branch even with the override enabled.
 
-Mock pushes in CLI tests. Assert the exact legacy push command
+Mock legacy pushes in CLI tests. Assert the exact legacy push command
 `git push --tags` and verify that `--name-only` neither tags nor pushes.
-Verify that the new release command never pushes.
+Use local bare remotes to verify opt-in release pushes, including failed
+uploads, failed pushes, same-named branches and unrelated local tags.
 
 Build once on Python 3.11+ and install the resulting wheels and Conda
 packages in separate Python 3.9 and 3.10 environments. Exercise all four

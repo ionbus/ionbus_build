@@ -13,7 +13,8 @@ keeps that version even when Git is unavailable.
 Use `python -m build` for everyday builds. For releases, the optional
 `ionbus-build release` command can create an annotated local Git tag,
 build Python and Conda packages, verify the artifacts and publish them.
-**Use `--dry-run` to preview changes.** The CLI never pushes Git tags.
+**Use `--dry-run` to preview changes.** Git tags stay local unless you
+request `--push`.
 
 This guide covers integration and release planning.
 [README_PIP.md](README_PIP.md) supplies the shorter PyPI project
@@ -261,7 +262,34 @@ verification. A blocked check returns a nonzero status.
 
 ## Build and publish
 
-Omit `--dry-run` to execute. The following sequence separates building
+Projects using the shared CLI can link directly to this section from
+their release guides. Keep project-specific prerequisites in each repository.
+
+IonBus Build 0.0.1.0 requires a manual Git push. With the new `--push`
+option, you can create a tag, build, publish and push the tag in one run.
+To check the planned release,
+preview the command first and then omit `--dry-run` to execute it.
+
+```bash
+ionbus-build release all --tag --push --dry-run
+ionbus-build release all --tag --push
+```
+
+`--tag` creates the local tag. `--push` sends only the release tag to the
+configured remote after every requested upload succeeds. It never
+updates a branch. Push your release commit before publishing.
+
+If HEAD already has the release tag, omit `--tag`. Use `all --push` to
+build and publish or `send --push` to publish existing artifacts.
+Single-destination modes
+`send-pip` and `send-conda` also accept `--push`. Use it on the last
+step if publishing separately. Build-only modes reject `--push`.
+
+If an upload fails, the CLI skips the push. If publication succeeds but
+the push fails, check the remote and retry only the printed Git command.
+Do not repeat the uploads.
+
+The following sequence separates building
 from publishing so you can inspect the files before the upload.
 
 ```bash
@@ -275,7 +303,7 @@ ionbus-build release send
   after a failed build. A newly created tag stays local until you push it.
 - **Send** publishes the saved artifacts for the current tag. Check the
   exact version before running it. **All** builds and publishes in one run.
-  After a successful upload, run the printed Git push command yourself.
+  Without `--push`, run the printed Git command yourself after publication.
 - **Python** builds use a temporary export of tracked files and
   `python -m build --no-isolation`. Install your project's build
   requirements in the active environment. If the build frontend is
@@ -327,8 +355,13 @@ itself as a build dependency. From the checkout root, run
 or `release.bat build --tag --dry-run` to preview this checkout. Both
 wrappers run `python . release` with the supplied arguments. Bash also
 supports the optional `ENV_NAME` override via the local environment runner.
-Use the default `ionbus_build` checkout name
-for Pyright and ty.
+Use the default `ionbus_build` checkout name for Pyright and ty.
+
+To preview publication and the tag push with the checkout's CLI, run
+`./release.sh all --tag --push --dry-run` on macOS or Linux, or
+`release.bat all --tag --push --dry-run` on Windows. This works even
+when the installed CLI predates `--push`. Remove `--dry-run` only when
+ready to publish.
 
 See the [agent guide](https://github.com/ionbus/ionbus_build/blob/main/README_AI.md)
 for migration and verification steps and the

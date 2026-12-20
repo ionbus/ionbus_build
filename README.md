@@ -15,14 +15,21 @@ Already using IonBus Build? Run the installed `ionbus-build` command
 from the root of the package you want to release. For a new project,
 [start with the setuptools setup](#add-it-to-a-setuptools-project).
 
-**1. Set up once.** Activate a Python 3.11+ environment with your project's
-build dependencies. If the release tools are missing, install them with
+**1. Set up once.** We recommend Conda. In an active Python 3.11+
+environment, install IonBus Build and the tools for publishing to both
+Conda and PyPI. Skip this step if they are already installed.
 
 ```bash
-python -m pip install "ionbus-build[release]>=0.1.0.0,<2"
+conda install -c ionbus -c conda-forge ionbus-build python-build setuptools wheel twine packaging keyring conda-package-streaming conda-build anaconda-client
 ```
 
-For Conda releases, also install `conda-build` and `anaconda-client`.
+In a Pixi project with the `ionbus` and `conda-forge` channels configured,
+use `pixi add` with the same package list. Install any additional build
+dependencies declared by your project.
+
+For the standalone tag API alone, use `conda install -c ionbus -c conda-forge ionbus-build`.
+For a pip-managed release environment, see [alternative setup](#alternative-setup).
+
 See [Build and publish](#build-and-publish) for credentials.
 
 **2. Preview the release.** Start on a clean `main` with the release
@@ -52,6 +59,13 @@ This guide covers integration and release planning.
 [README_PIP.md](README_PIP.md) supplies the shorter PyPI project
 description. [README_AI.md](README_AI.md) gives agents a migration
 and verification checklist.
+
+### Alternative setup
+
+If you manage your environment with pip, install the Python release tools
+with `python -m pip install "ionbus-build[release]"`.
+For Conda releases you also need `conda-build` and `anaconda-client`
+from conda-forge.
 
 ## Add it to a setuptools project
 
@@ -172,7 +186,7 @@ Install the build frontend in your development environment. If your
 repository already has a reachable version tag, build directly.
 
 ```bash
-python -m pip install build
+conda install -c conda-forge python-build pip
 python -m build
 ```
 
@@ -283,12 +297,8 @@ assert next_version("1.2.3.4", "Improve caching #minor") == "1.3.0.0"
 
 ## Preview a release
 
-Install the optional tools in the active environment, then choose the
-command that matches the state of your project.
-
-```bash
-python -m pip install "ionbus-build[release]>=0.1.0.0,<2"
-```
+After [setting up the release tools](#quick-start), choose the command
+that matches the state of your project.
 
 | Goal | Command from the consuming repository root |
 | --- | --- |

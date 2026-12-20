@@ -7,7 +7,13 @@ and implementation details. Check current behavior against the code before actin
 
 ## Quick start for an existing package
 
-The `--push` option requires IonBus Build 0.1.0.0 or later.
+Prefer Conda packages from `ionbus` and `conda-forge`. Use unpinned
+package names in installation commands. Keep compatibility bounds in
+project metadata and Conda recipes. Follow the
+[Quick start](README.md#quick-start) for the full release environment.
+Use `pixi add` in Pixi-managed projects. Offer pip as an alternative
+when appropriate. The Conda package includes the CLI and tag API.
+Install release tools separately. The `--push` option requires 0.1.0.0+.
 Use the installed `ionbus-build` command from the consuming repository
 root in a Python 3.11+ release environment. Check `ionbus-build release --help`,
 the working tree, branch, current tag and latest commit subject. For a
@@ -221,8 +227,9 @@ assert version("example-tools") == example_tools.__version__ == "1.2.3"
 
 ## Preview releases and diagnose failures
 
-Install `ionbus-build[release]>=0.1.0.0,<2` in an active Python 3.11+ environment. Run
-from the consuming Git root. Start with the applicable offline check.
+Check the active Python 3.11+ release environment against the
+[setup instructions](README.md#quick-start). From the consuming Git
+root, start with the applicable offline check.
 
 - First release with no matching tag and a chosen starting version
   `ionbus-build release build --tag --version 0.1.0 --dry-run`

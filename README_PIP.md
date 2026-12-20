@@ -4,6 +4,17 @@ Use Git tags to version Python packages built with setuptools. IonBus
 Build gives the wheel, source distribution and generated `_version.py`
 the same version. It works with both three-part and four-part versions.
 
+## Installation
+
+We recommend Conda for the base package.
+
+```bash
+conda install -c ionbus -c conda-forge ionbus-build
+```
+
+For a pip-managed environment, use `python -m pip install ionbus-build`.
+For publishing, follow the [release setup](https://github.com/ionbus/ionbus_build#quick-start).
+
 ## Add it to your build
 
 Build with Python 3.11 or later. Merge these settings into your project's
@@ -68,8 +79,9 @@ from ionbus_build.tags import next_version
 assert next_version("1.2.3.4", "Fix rounding #bugfix") == "1.2.3.5"
 ```
 
-For release automation on Python 3.11+, install
-`ionbus-build[release]>=0.1.0.0,<2`. Version 0.1.0.0 added `--push`.
+Release automation requires Python 3.11+. Use the Conda setup linked
+above or run `python -m pip install "ionbus-build[release]"`.
+Version 0.1.0.0 added `--push`.
 Run `ionbus-build release build --tag --dry-run` to preview a release.
 Omit `--dry-run` to create the local tag and build packages. The separate
 `send` command publishes verified files. Add `--push` to `send` or `all`

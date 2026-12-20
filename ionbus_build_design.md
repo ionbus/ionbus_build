@@ -739,8 +739,12 @@ Build and release `ionbus-build` from its own checkout without a dependency
 on an installed copy of itself. Print the resolved implementation path.
 Test this with an older version installed and with none installed.
 
-The build API requires `ionbus-build>=0.0.1.0,<2`. For release environments
-using `--push` install `ionbus-build[release]>=0.1.0.0,<2`.
+Prefer Conda packages from `ionbus` and `conda-forge`, including in Pixi
+environments. Keep the release dependency list in the
+[Quick start](README.md#quick-start). Omit version ranges from installation
+commands. Declare `ionbus-build>=0.0.1.0,<2` in consumer build metadata.
+The `--push` flag requires version 0.1.0.0 or later. The pip alternative
+uses the `release` extra.
 
 Installing `ionbus-utils` must automatically install the base
 `ionbus-build>=0.0.1.0,<2` package. Declare it in Python runtime requirements

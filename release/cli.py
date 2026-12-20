@@ -71,6 +71,16 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _has_entry_point(name: str) -> bool:
+    """An empty build/ directory can look like a namespace package."""
+    try:
+        return find_spec(f"{name}.__main__") is not None
+    except ModuleNotFoundError as exc:
+        if exc.name not in {name, f"{name}.__main__"}:
+            raise
+        return False
+
+
 def _artifacts(
     config: Config, args: argparse.Namespace, version: str, errors: list[str]
 ) -> None:
@@ -111,10 +121,10 @@ def _artifacts(
         print(f"Python artifacts: {wheel}, {source}")
         if building:
             commands.append("python -m build")
-            if find_spec("build") is None:
+            if not _has_entry_point("build"):
                 errors.append("Missing build module")
         if sending:
-            if find_spec("twine") is None:
+            if not _has_entry_point("twine"):
                 errors.append("Missing twine module")
             print(
                 "PyPI credentials: "

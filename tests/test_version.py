@@ -30,7 +30,8 @@ def project(root: Path) -> None:
 )
 def test_versions(repo: Path, tag: str, expected: str) -> None:
     project(repo)
-    git(repo, "add", "pyproject.toml")
+    (repo / ".gitignore").write_text("/_version.py\n")
+    git(repo, "add", "pyproject.toml", ".gitignore")
     git(repo, "commit", "-qm", "configure")
     git(repo, "tag", tag)
     assert get_version(project_root=repo) == tag[1:]
@@ -83,13 +84,31 @@ def test_archive_ignores_stale_file(tmp_path: Path) -> None:
     assert get_version(project_root=tmp_path) == "1.2.3"
 
 
-def test_dirty_tagged_checkout(repo: Path) -> None:
-    from ionbus_build.tags import VersionConflictError
-
+@pytest.mark.parametrize(
+    "tag,base", [("v1.2.3.4", "1.2.3.5"), ("v1.2.3rc2", "1.2.3rc3")]
+)
+@pytest.mark.parametrize("distance", [0, 1])
+@pytest.mark.parametrize("file", ["notes.txt", "pyproject.toml"])
+def test_dirty_checkout(
+    repo: Path, tag: str, base: str, distance: int, file: str
+) -> None:
     project(repo)
-    git(repo, "add", "pyproject.toml")
+    (repo / ".gitignore").write_text("/_version.py\n")
+    git(repo, "add", "pyproject.toml", ".gitignore")
     git(repo, "commit", "-qm", "version settings")
-    git(repo, "tag", "v1.0.0")
-    (repo / "dirty").touch()
-    with pytest.raises(VersionConflictError, match="dirty"):
-        get_version(project_root=repo)
+    git(repo, "tag", tag)
+    if distance:
+        git(repo, "commit", "--allow-empty", "-qm", "change")
+    commit = git(repo, "rev-parse", "--short", "HEAD")
+    with (repo / file).open("a") as stream:
+        stream.write("# local edit\n")
+    expected = f"{base}.dev{distance}+g{commit}.dirty"
+    assert get_version(project_root=repo) == expected
+    assert get_version(project_root=repo) == expected
+
+
+def test_dirty_sdist_roundtrip(tmp_path: Path) -> None:
+    project(tmp_path)
+    version = "1.2.3.5.dev0+gabc123.dirty"
+    (tmp_path / "PKG-INFO").write_text(f"Version: {version}\n")
+    assert get_version(project_root=tmp_path) == version

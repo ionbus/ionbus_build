@@ -26,6 +26,26 @@ version for the build process.
 IONBUS_BUILD_VERSION_IONBUS_BUILD=0.0.1.0.dev0+g0000000 python -m build
 ```
 
+## Local builds and editable installs
+
+When inferring a version from Git, `get_version()` uses the exact release
+number only on a clean tagged commit. Tracked changes and untracked files
+that Git reports produce a development version ending in `.dirty`.
+
+| Checkout relative to tag `1.2.3.4` | Clean | Dirty |
+| --- | --- | --- |
+| At the tag | `1.2.3.4` | `1.2.3.5.dev0+gabc123.dirty` |
+| One commit later | `1.2.3.5.dev1+gdef456` | `1.2.3.5.dev1+gdef456.dirty` |
+
+The hash identifies the commit. Different local edits can produce the
+same version. For release candidates, development builds advance the RC
+number, so editing `1.2.3rc2` gives `1.2.3rc3.dev0+gabc123.dirty`.
+
+In each consuming repository, ignore the generated version file at the
+path passed to `get_version()`. For example, use `/_version.py` for the
+default or `/src/example_package/_version.py` for that nested layout.
+Otherwise the first build can make subsequent builds appear dirty.
+
 ## Preview a release
 
 Use an active Python 3.11+ environment with the release extra installed.
@@ -81,8 +101,8 @@ Combined modes skip Conda when the recipe is absent. Use the optional
   tag on the same commit. Equivalent spellings block a new release.
 - `build-conda --allow-dirty` reserves `dist/conda-local/` for local
   test packages. Upload plans search only `dist/conda/`.
-- Direct builds refuse to infer a release version from a dirty tagged
-  checkout. Outside Git, unpacked source archives need `PKG-INFO` unless
+- All other release previews require a clean tree.
+- Outside Git, unpacked source archives need `PKG-INFO` unless
   an explicit package-specific override or matching Conda version applies.
 
 Wheel planning currently supports pure-Python `py3-none-any` wheels only.

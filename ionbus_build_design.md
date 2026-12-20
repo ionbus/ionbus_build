@@ -96,7 +96,10 @@ setup(version=get_version(version_file="_version.py"))
 The project root is the directory containing the project's
 `pyproject.toml`. Resolve `version_file` relative to that root, including
 paths such as `src/example_package/_version.py`. Include the generated
-file in both the wheel and source distribution. Use `tomllib` to read
+file in both the wheel and source distribution. Add its actual path to
+the consuming project's `.gitignore` so subsequent builds stay clean.
+For example, `/_version.py` does not cover `/src/example_package/_version.py`.
+Use `tomllib` to read
 `[project].name` and the version settings in section 5. Python 3.11+
 builds need no duplicate prefix or distribution name in `setup.py`.
 
@@ -107,16 +110,19 @@ builds need no duplicate prefix or distribution name in `setup.py`.
    matches the current distribution.
 3. Treat the project as a Git checkout only when its resolved root
    equals the resolved result of `git rev-parse --show-toplevel`. This
-   includes Git submodules. Use the exact matching tag on HEAD, removing
-   the configured prefix. Reject ambiguous matches and refuse to infer
-   a release version from a dirty tagged checkout.
+   includes Git submodules. Reject ambiguous matches. Use the exact tag
+   on HEAD without its configured prefix only if the tree is clean.
 4. Outside a project checkout, require the unpacked sdist's `PKG-INFO`.
    Ignore tags from any enclosing repository.
    Never reuse a stale generated version in a development checkout.
-5. In an untagged project checkout, derive a development version from
+5. In a dirty or untagged checkout, derive a development version from
    the nearest reachable release. Ignore commit markers. Increment the
    last numeric component for a stable tag or the RC number for an RC.
-   Append the commit distance and abbreviated Git hash.
+   Append the commit distance and abbreviated Git hash. At a dirty tag
+   the distance is zero. Append `.dirty` to the local segment whenever
+   Git reports changes, including untracked files. For example, edits at
+   `1.2.3.4` yield `1.2.3.5.dev0+gabc123.dirty`. This permits local builds
+   and editable installs without relaxing the release clean-tree check.
 
 | Previous tag | After three commits |
 | --- | --- |

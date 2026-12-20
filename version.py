@@ -11,7 +11,6 @@ from pathlib import Path
 from .tags import (
     InvalidTagError,
     NoPreviousTagError,
-    VersionConflictError,
     VersionNotFoundError,
     _git,
     _head_tag,
@@ -20,7 +19,8 @@ from .tags import (
 )
 
 _BUILD = re.compile(
-    r"[0-9]+(?:\.[0-9]+)*(?:rc[0-9]+)?(?:\.dev[0-9]+\+g[0-9a-f]+)?"
+    r"[0-9]+(?:\.[0-9]+)*(?:rc[0-9]+)?"
+    r"(?:\.dev[0-9]+\+g[0-9a-f]+(?:\.dirty)?)?"
 )
 
 
@@ -41,14 +41,11 @@ def _archive_version(root: Path) -> str | None:
 
 def _checkout_version(root: Path, prefix: str) -> str:
     exact = _head_tag(root, prefix)
-    if exact:
-        if _git(root, "--no-optional-locks", "status", "--porcelain"):
-            raise VersionConflictError(
-                "Cannot infer a release version from a dirty tagged checkout"
-            )
+    dirty = bool(_git(root, "--no-optional-locks", "status", "--porcelain"))
+    if exact and not dirty:
         return exact.removeprefix(prefix)
     try:
-        tag = _previous_tag(root, prefix)
+        tag = exact or _previous_tag(root, prefix)
     except NoPreviousTagError as exc:
         raise VersionNotFoundError(
             "No release tag for development build"
@@ -61,7 +58,8 @@ def _checkout_version(root: Path, prefix: str) -> str:
         base += f"rc{rc+1}"
     distance = _git(root, "rev-list", "--count", f"refs/tags/{tag}..HEAD")
     commit = _git(root, "rev-parse", "--short", "HEAD")
-    return f"{base}.dev{distance}+g{commit}"
+    suffix = ".dirty" if dirty else ""
+    return f"{base}.dev{distance}+g{commit}{suffix}"
 
 
 def get_version(

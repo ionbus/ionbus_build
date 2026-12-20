@@ -418,3 +418,26 @@ def test_ssh_batch_mode(
                 command.call_args.kwargs["env"]["GIT_SSH_COMMAND"] == expected
             )
             monkeypatch.setenv("GIT_SSH_COMMAND", "custom-ssh")
+
+
+@pytest.mark.parametrize("empty_folders", [False, True])
+def test_missing_entry_points(
+    project: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    empty_folders: bool,
+) -> None:
+    git(project, "tag", "1.0.0")
+    remote(project)
+    tools = project.with_name(project.name + "-tools")
+    tools.mkdir()
+    for name in ("build", "twine"):
+        if empty_folders:
+            (tools / name).mkdir()
+        monkeypatch.delitem(sys.modules, name, raising=False)
+        monkeypatch.delitem(sys.modules, f"{name}.__main__", raising=False)
+    monkeypatch.setattr(sys, "path", [str(tools)])
+    assert run(["release", "all", "--dry-run"]) == 1
+    errors = capsys.readouterr().err
+    assert "Missing build module" in errors
+    assert "Missing twine module" in errors

@@ -203,9 +203,14 @@ Never print credentials or dump the full environment.
   remotes for automated tests. Keep dirty Conda builds in `dist/conda-local/`.
   Do not bypass failed safeguards automatically.
 
-The CLI requires `--dry-run`. If asked to execute a release, identify the
-project's actual release procedure. A request to preview or integrate does
-not authorize committing, tagging, pushing or publishing.
+Keep `--dry-run` for previews. Without it, `build --tag` creates a local
+tag, `send` uploads saved packages and `all` builds and publishes. A
+request to preview or integrate does not authorize committing, tagging,
+pushing or publishing. For an authorized release, verify the intended
+commit and version first. Reuse an existing tag without `--tag`.
+Check the reported Anaconda.org login and target account. Confirmed
+uploads go to Conda first and then PyPI. If execution stops, check the
+services before retrying any file. Git pushes are always separate.
 
 ## Maintain IonBus Build itself
 
@@ -216,8 +221,10 @@ ordinary consumers use the public import shown above.
 - `tags.py` owns tag discovery, standard rules and legacy compatibility.
   Preserve the Python 3.9 import boundary and avoid release dependencies.
 - `version.py` resolves build metadata. `release/config.py` reads TOML.
-  `release/git.py` validates tags and remotes. `release/cli.py` plans
-  artifacts and reports checks.
+  `release/git.py` validates tags and remotes. `release/cli.py` handles
+  preflight and `release/execute.py` runs the selected steps.
+  `release/builds.py` stages outputs, `release/artifacts.py` checks
+  archive contents and `release/publish.py` handles upload clients.
 - Use `python . release build --tag --dry-run` in this checkout to test
   local CLI changes. The installed command may point at another version.
 - Use the standard `ionbus_build` checkout name for Pyright and ty.

@@ -1,0 +1,38 @@
+{% set version = environ["IONBUS_BUILD_VERSION_IONBUS_BUILD"] %}
+
+package:
+  name: ionbus-build
+  version: "{{ version }}"
+
+source:
+  path: ..
+
+build:
+  number: 0
+  noarch: python
+  script: python -m pip install . --no-deps --no-build-isolation
+  entry_points:
+    - ionbus-build = ionbus_build.release:main
+
+requirements:
+  host:
+    - python >=3.11
+    - pip
+    - setuptools >=77.0.3
+    - wheel
+  run:
+    - python >=3.9
+
+test:
+  imports:
+    - ionbus_build
+    - ionbus_build.tags
+    - ionbus_build.release
+  commands:
+    - python -c "import ionbus_build as ib; assert ib.__version__ == '{{ version }}'"
+
+about:
+  home: https://github.com/ionbus/ionbus_build
+  license: MIT
+  license_file: LICENSE
+  summary: Version calculation and build tools for Python projects

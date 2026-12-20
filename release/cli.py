@@ -1,4 +1,4 @@
-"""Read-only release plans. No tag creation, build or upload is executed."""
+"""Plan and execute releases with shared preflight checks."""
 
 from __future__ import annotations
 
@@ -9,11 +9,15 @@ import shutil
 import sys
 from importlib.util import find_spec
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from .. import __version__
 from ..tags import IonBusBuildError, _git
 from ..version import _key
 from .config import Config, ConfigurationError, load_config
+
+if TYPE_CHECKING:
+    from .execute import Steps
 
 MODES = (
     "all",
@@ -32,17 +36,18 @@ def _parser() -> argparse.ArgumentParser:
     cmd = sub.add_parser(
         "release",
         allow_abbrev=False,
-        help="Inspect a release plan without executing it",
+        help="Build or publish artifacts. Use --dry-run to preview.",
     )
     cmd.add_argument("mode", choices=MODES)
     cmd.add_argument(
         "--dry-run",
         action="store_true",
-        required=True,
-        help="Only preview is available in this milestone",
+        help="Check the plan without tagging, building or uploading",
     )
     cmd.add_argument(
-        "--tag", action="store_true", help="Plan a new local release tag"
+        "--tag",
+        action="store_true",
+        help="Create and verify an annotated local tag",
     )
     cmd.add_argument(
         "--version",
@@ -82,19 +87,27 @@ def _has_entry_point(name: str) -> bool:
 
 
 def _artifacts(
-    config: Config, args: argparse.Namespace, version: str, errors: list[str]
-) -> None:
-    building = args.mode == "all" or args.mode.startswith("build")
-    sending = args.mode == "all" or args.mode.startswith("send")
-    pip = not args.mode.endswith("-conda")
-    recipe = (config.root / config.recipe / "meta.yaml").is_file()
-    conda = not args.mode.endswith("-pip") and recipe
+    config: Config,
+    args: argparse.Namespace,
+    version: str,
+    steps: Steps,
+    errors: list[str],
+) -> tuple[bool, bool]:
+    from .artifacts import ArtifactError, conda_paths, python_paths
+
+    building, sending, pip, conda = (
+        steps.building,
+        steps.sending,
+        steps.python,
+        steps.conda,
+    )
+    frontend = twine = False
     commands = []
     uploads = []
     conda_uploads = []
-    if args.mode.endswith("-conda") and not recipe:
+    if args.mode.endswith("-conda") and not conda:
         errors.append(f"No {config.recipe}/meta.yaml")
-    elif not recipe and not args.mode.endswith("-pip"):
+    elif not conda and not args.mode.endswith("-pip"):
         print("Conda skipped (no recipe)")
     if building:
         print(
@@ -102,29 +115,30 @@ def _artifacts(
             f"IONBUS_BUILD_VERSION_{_key(config.name)}={version}"
         )
     if pip:
-        base = f"dist/{_key(config.name).lower()}-{version}"
-        wheel = f"{base}-py3-none-any.whl"
-        source = f"{base}.tar.gz"
+        try:
+            wheel, source = python_paths(Path("dist"), config.name, version)
+        except ArtifactError as exc:
+            errors.append(str(exc))
+            return False, False
         if not building:
-            alternatives = {source, f"dist/{config.name}-{version}.tar.gz"}
-            archives = [
-                file
-                for file in alternatives
-                if (config.root / file).is_file()
-            ]
-            if len(archives) != 1:
+            if not source.is_file():
                 errors.append(f"Expected exactly one sdist for {version}")
-            else:
-                source = archives[0]
-            if not (config.root / wheel).is_file():
+            if not wheel.is_file():
                 errors.append(f"Missing {wheel}")
         print(f"Python artifacts: {wheel}, {source}")
         if building:
-            commands.append("python -m build")
-            if not _has_entry_point("build"):
+            frontend = _has_entry_point("build")
+            if frontend:
+                commands.append("python -m build --no-isolation")
+            elif (config.root / "setup.py").is_file() and find_spec(
+                "setuptools"
+            ) is not None:
+                commands.append("python setup.py sdist bdist_wheel")
+            else:
                 errors.append("Missing build module")
+        twine = _has_entry_point("twine")
         if sending:
-            if not _has_entry_point("twine"):
+            if not twine:
                 errors.append("Missing twine module")
             print(
                 "PyPI credentials: "
@@ -137,11 +151,13 @@ def _artifacts(
             )
             uploads.append(f"python -m twine upload {wheel} {source} (PyPI)")
     if conda:
+        if find_spec("conda_package_streaming") is None:
+            errors.append("Missing conda-package-streaming for verification")
         directory = "dist/conda-local" if args.allow_dirty else "dist/conda"
         if building:
             channels = " ".join(f"-c {name}" for name in config.channels)
             commands.append(
-                f"conda build {shlex.quote(str(config.recipe))} {channels} "
+                f"conda-build {shlex.quote(str(config.recipe))} {channels} "
                 "--croot <temporary> --no-anaconda-upload"
             )
             if not shutil.which("conda-build"):
@@ -158,11 +174,7 @@ def _artifacts(
             pattern = f"{name}-{version}-*"
             print(f"Conda artifact: {directory}/<subdir>/{pattern}")
             if not building:
-                files = [
-                    p
-                    for p in (config.root / "dist/conda").glob(f"*/{pattern}")
-                    if p.is_file() and p.name.endswith((".conda", ".tar.bz2"))
-                ]
+                files = conda_paths(config.root / "dist/conda", name, version)
                 if len(files) != 1:
                     errors.append(
                         f"Expected one saved artifact for {name} {version}"
@@ -173,14 +185,17 @@ def _artifacts(
                     f"<verified {name} {version}>",
                 )
     for command in commands + conda_uploads + uploads:
-        print(f"Would run: {command}")
+        print(f"Planned: {command}")
     print(
         "Pending: artifact metadata verification"
         + (" after build" if building else "")
     )
 
+    return frontend, twine
 
-def _preview(config: Config, args: argparse.Namespace) -> int:
+
+def _release(config: Config, args: argparse.Namespace) -> int:
+    from .execute import Steps, execute
     from .git import plan_tag, verify_remote
 
     root = config.root
@@ -190,10 +205,18 @@ def _preview(config: Config, args: argparse.Namespace) -> int:
         raise ConfigurationError(
             "--allow-dirty requires build-conda without --tag"
         )
-    sending = args.mode == "all" or args.mode.startswith("send")
+    steps = Steps.select(
+        args.mode, (root / config.recipe / "meta.yaml").is_file()
+    )
+    sending = steps.sending
     errors = []
     prefix = os.environ.get("VIRTUAL_ENV") or os.environ.get("CONDA_PREFIX")
-    print(f"Dry run: {config.name} / {args.mode}")
+    print(
+        "Dry run:" if args.dry_run else "Release:",
+        config.name,
+        "/",
+        args.mode,
+    )
     tool = __version__ if __version__ != "unknown" else "unversioned checkout"
     print(f"IonBus Build {tool} ({Path(__file__).resolve()})")
     print(f"Python {sys.version.split()[0]}: {sys.executable}")
@@ -239,12 +262,22 @@ def _preview(config: Config, args: argparse.Namespace) -> int:
             print(f"WARNING: {tag.notice}")
         if tag.create:
             print(
-                f"Would run: git tag -a {shlex.quote(tag.tag)} "
+                f"Planned: git tag -a {shlex.quote(tag.tag)} "
                 f"-m 'auto-tag {tag.tag}' {tag.commit}"
             )
     if args.allow_downgrade:
         print("WARNING: downgrade override enabled")
     if sending:
+        if steps.python and (
+            os.getenv("TWINE_REPOSITORY", "pypi") != "pypi"
+            or os.getenv(
+                "TWINE_REPOSITORY_URL", "https://upload.pypi.org/legacy/"
+            ).rstrip("/")
+            != "https://upload.pypi.org/legacy"
+        ):
+            errors.append(
+                "Only production PyPI is supported. Check the Twine destination."
+            )
         if args.allow_unpushed:
             print("WARNING: remote ancestry bypassed (--allow-unpushed)")
         try:
@@ -260,9 +293,10 @@ def _preview(config: Config, args: argparse.Namespace) -> int:
             errors.append(str(exc))
     else:
         print("Remote: skipped for local build")
+    frontend = twine = False
     if tag:
-        _artifacts(config, args, tag.version, errors)
-        if sending:
+        frontend, twine = _artifacts(config, args, tag.version, steps, errors)
+        if sending and args.dry_run:
             print(
                 "After publication, manually run: "
                 f"git push {config.remote} {tag.tag}"
@@ -270,17 +304,33 @@ def _preview(config: Config, args: argparse.Namespace) -> int:
     else:
         print("SKIP: artifact and upload planning require a valid version")
     if _git(root, "rev-parse", "HEAD") != commit:
-        errors.append("HEAD changed during preview")
+        errors.append("HEAD changed during preflight")
     for error in errors:
         print(f"BLOCKED: {error}", file=sys.stderr)
-    print("Dry run complete. No tag, build, upload or push performed.")
-    return int(bool(errors))
+    if args.dry_run:
+        print("Dry run complete. No tag, build, upload or push performed.")
+        return int(bool(errors))
+    if errors or tag is None:
+        return 1
+    execute(
+        config,
+        tag,
+        steps,
+        branch,
+        allow_dirty=args.allow_dirty,
+        allow_unpushed=args.allow_unpushed,
+        frontend=frontend,
+        twine=twine,
+    )
+    if sending:
+        print(f"Published. Push manually: git push {config.remote} {tag.tag}")
+    return 0
 
 
 def run(argv: list[str]) -> int:
     args = _parser().parse_args(argv)
     try:
-        return _preview(load_config(Path.cwd()), args)
+        return _release(load_config(Path.cwd()), args)
     except ModuleNotFoundError as exc:
         if exc.name not in {"packaging", "build", "twine"}:
             raise

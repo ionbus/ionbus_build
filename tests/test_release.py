@@ -212,10 +212,8 @@ def test_bad_flags(project: Path, flags: str) -> None:
     assert not git(project, "tag")
 
 
-def test_no_execution(project: Path) -> None:
-    with pytest.raises(SystemExit) as exc:
-        run(["release", "all", "--tag", "--version", "1.0.0"])
-    assert exc.value.code == 2
+def test_missing_remote_blocks_execution(project: Path) -> None:
+    assert run(["release", "all", "--tag", "--version", "1.0.0"]) == 1
     assert not git(project, "tag")
 
 

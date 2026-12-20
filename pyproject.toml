@@ -21,7 +21,7 @@ PyPI = "https://pypi.org/project/ionbus-build/"
 ionbus-build = "ionbus_build.release:main"
 
 [project.optional-dependencies]
-release = ["build", "twine", "packaging"]
+release = ["build", "twine", "packaging", "keyring", "conda-package-streaming"]
 
 [tool.ionbus-build]
 profile = "ionbus"

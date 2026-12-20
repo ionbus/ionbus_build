@@ -32,12 +32,13 @@ ionbus_build/
     tags.py         # public tag APIs, policies and errors
     release/
         __init__.py
-        __main__.py  # check Python version before loading release tools
+        cli.py         # argument handling and preflight
         config.py
         git.py
         artifacts.py
-        pypi.py
-        conda.py
+        builds.py
+        execute.py
+        publish.py
 ```
 
 Every IonBus package uses its repository root as the import package so
@@ -73,7 +74,8 @@ on 3.11+ still supplies the backport on older runtimes. Check the
 resulting package dependencies and test the same artifact on both
 runtime versions.
 
-The release extra adds `build`, `twine` and `packaging`. Install
+The release extra adds `build`, `twine`, `packaging`, `keyring` and
+`conda-package-streaming`. Install
 `conda-build` and `anaconda-client` through Conda or Pixi.
 
 ## 2. Build-time versioning

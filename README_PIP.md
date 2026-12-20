@@ -59,8 +59,11 @@ from ionbus_build.tags import next_version
 assert next_version("1.2.3.4", "Fix rounding #bugfix") == "1.2.3.5"
 ```
 
-For release previews on Python 3.11+, install `ionbus-build[release]`.
-The CLI currently supports dry runs only.
+For release automation on Python 3.11+, install `ionbus-build[release]`.
+Run `ionbus-build release build --tag --dry-run` to preview a release.
+Omit `--dry-run` to create the local tag and build packages. The separate
+`send` command publishes verified files. Install Conda tools separately
+for projects with a Conda recipe.
 
 See the [setup and versioning guide](https://github.com/ionbus/ionbus_build/blob/main/README.md)
 for first builds, prefixed tags, Conda and release previews.

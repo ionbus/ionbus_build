@@ -1,4 +1,4 @@
-"""Release tag checks and read-only remote verification."""
+"""Local release tags and read-only remote verification."""
 
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ from ..tags import (
     AlreadyTaggedError,
     GitCommandError,
     InvalidTagError,
+    IonBusBuildError,
     NoPreviousTagError,
     VersionConflictError,
     _git,
@@ -189,3 +190,44 @@ def verify_remote(
     if check.returncode:
         raise GitCommandError(f"Fetch {target} before retrying verification")
     return f"HEAD reachable from {target} ({tip[:12]})"
+
+
+def check_checkout(
+    config: Config, plan: ReleaseTag, branch: str, allow_dirty: bool
+) -> None:
+    """Reject changes between planning, building and uploading."""
+    root = config.root
+    if (
+        _git(root, "rev-parse", "HEAD") != plan.commit
+        or _git(root, "branch", "--show-current") != branch
+    ):
+        raise VersionConflictError("Branch or HEAD changed during release")
+    if not allow_dirty and _git(
+        root, "--no-optional-locks", "status", "--porcelain"
+    ):
+        raise VersionConflictError("Release requires a clean Git tree")
+    if _head_tag(root, config.policy.tag_prefix) != plan.tag:
+        raise VersionConflictError(f"Expected release tag {plan.tag} on HEAD")
+
+
+def create_tag(config: Config, plan: ReleaseTag, branch: str) -> None:
+    """Create an annotated local tag only for the validated commit."""
+    root = config.root
+    if _git(root, "rev-parse", "HEAD") != plan.commit or _git(
+        root, "status", "--porcelain"
+    ):
+        raise VersionConflictError("Checkout changed before tagging")
+    if _git(root, "branch", "--show-current") != branch or _head_tag(
+        root, config.policy.tag_prefix
+    ):
+        raise VersionConflictError("Branch or tags changed before tagging")
+    _git(
+        root, "tag", "-a", plan.tag, "-m", f"auto-tag {plan.tag}", plan.commit
+    )
+    try:
+        check_checkout(config, plan, branch, False)
+    except IonBusBuildError as exc:
+        raise VersionConflictError(
+            f"{exc}. Created local tag {plan.tag}. Inspect it before manual recovery: git tag -d {plan.tag}"
+        ) from exc
+    print(f"Created local tag {plan.tag}")

@@ -1,0 +1,146 @@
+"""Build into temporary locations and retain only checked release files."""
+
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from ..tags import IonBusBuildError, _git
+from ..version import _key
+from .artifacts import ArtifactError, verify_conda, verify_python
+from .config import Config
+
+
+def _save(source: Path, target: Path) -> None:
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if target.parent.is_symlink():
+        raise ArtifactError(f"Unsafe artifact destination {target.parent}")
+    with TemporaryDirectory(dir=target.parent) as temp:
+        staged = Path(temp) / source.name
+        shutil.copyfile(source, staged)
+        staged.replace(target)
+    print(f"Saved {target}")
+
+
+def _run(command: list[str], cwd: Path, env: dict[str, str]) -> str:
+    print("Running", *command, flush=True)
+    result = subprocess.run(
+        command,
+        cwd=cwd,
+        env=env,
+        stdin=subprocess.DEVNULL,
+        check=False,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        errors="replace",
+    )
+    if result.returncode:
+        # Tool output may contain credential-bearing channel URLs.
+        stage = (
+            "Conda render"
+            if "--output" in command
+            else (
+                "Conda build"
+                if command[0] == "conda-build"
+                else "Python build"
+            )
+        )
+        raise IonBusBuildError(
+            f"{stage} failed (exit {result.returncode}). "
+            "Check build dependencies and run the underlying command locally."
+        )
+    return result.stdout
+
+
+def _environment(config: Config, version: str) -> dict[str, str]:
+    env = os.environ.copy()
+    for key in (
+        "TWINE_PASSWORD",
+        "ANACONDA_API_TOKEN",
+        "BINSTAR_API_TOKEN",
+        "CONDA_SOURCE_SDIST_URL",
+    ):
+        env.pop(key, None)
+    env[f"IONBUS_BUILD_VERSION_{_key(config.name)}"] = version
+    return env
+
+
+def build_python(
+    config: Config, version: str, *, frontend: bool
+) -> tuple[Path, Path]:
+    env = _environment(config, version)
+    with TemporaryDirectory(prefix="ib-python-") as temp:
+        # Export only tracked sources. Stale build/, egg-info and dist/
+        # directories in a checkout must never supply release files.
+        work = Path(temp).resolve() / "source"
+        work.mkdir()
+        _git(
+            config.root,
+            "checkout-index",
+            "--all",
+            f"--prefix={work.as_posix()}/",
+        )
+        if frontend:
+            command = [sys.executable, "-m", "build", "--no-isolation"]
+        else:
+            command = [sys.executable, "setup.py", "sdist", "bdist_wheel"]
+        _run(command, work, env)
+        files = verify_python(config, version, work / "dist")
+        for artifact in files:
+            _save(artifact, config.root / "dist" / artifact.name)
+    return verify_python(config, version, config.root / "dist")
+
+
+def build_conda(config: Config, version: str, *, local: bool) -> list[Path]:
+    env = _environment(config, version)
+    recipe = config.root / config.recipe
+    if "CONDA_SOURCE_SDIST_URL" in (recipe / "meta.yaml").read_text(
+        encoding="utf-8"
+    ):
+        _, source = verify_python(config, version, config.root / "dist")
+        env["CONDA_SOURCE_SDIST_URL"] = source.as_uri()
+
+    destination = config.root / "dist" / ("conda-local" if local else "conda")
+    override = os.environ.get("IONBUS_BUILD_TMPDIR")
+    with TemporaryDirectory(prefix="ib-", dir=override) as temp:
+        root = Path(temp).resolve()
+        if root.is_relative_to(config.root):
+            raise IonBusBuildError(
+                "Choose IONBUS_BUILD_TMPDIR outside the checkout"
+            )
+        command = [
+            "conda-build",
+            str(recipe),
+            "--croot",
+            str(root),
+            "--no-anaconda-upload",
+        ]
+        for channel in config.channels:
+            command.extend(["-c", channel])
+        output = _run([*command, "--output"], config.root, env)
+        planned = [
+            Path(line.strip()).resolve()
+            for line in output.splitlines()
+            if line.strip().endswith((".conda", ".tar.bz2"))
+            and Path(line.strip()).is_absolute()
+        ]
+        if (
+            len(planned) != len(config.outputs)
+            or len(set(planned)) != len(planned)
+            or any(p.parent.parent != root for p in planned)
+        ):
+            raise ArtifactError("Unexpected Conda output paths or count")
+        _run(command, config.root, env)
+        files = verify_conda(root, config, version)
+        if set(planned) != set(files):
+            raise ArtifactError("Conda outputs differ from rendered paths")
+        for artifact in files:
+            _save(
+                artifact, destination / artifact.parent.name / artifact.name
+            )
+    return verify_conda(destination, config, version)

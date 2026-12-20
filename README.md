@@ -10,10 +10,10 @@ version `1.2.3`. One commit later, the same command produces a development
 version such as `1.2.4.dev1+gabc123`. A wheel built from the source archive
 keeps that version even when Git is unavailable.
 
-**What runs today?** The helper resolves versions during real builds and
-editable installs. The optional `ionbus-build release` command previews
-a release. It never creates tags, builds packages, pushes or uploads.
-Use your existing release process to perform those steps.
+Use `python -m build` for everyday builds. For releases, the optional
+`ionbus-build release` command can create an annotated local Git tag,
+build Python and Conda packages, verify the artifacts and publish them.
+**Use `--dry-run` to preview changes.** The CLI never pushes Git tags.
 
 This guide covers integration and release planning.
 [README_PIP.md](README_PIP.md) supplies the shorter PyPI project
@@ -253,13 +253,50 @@ preview to one package format. Combined modes skip Conda if the recipe
 is absent. Conda previews check for `conda-build` or `anaconda-client`
 as appropriate.
 
-All modes require `--dry-run`. A blocked check returns a nonzero status.
-Local build previews work offline. Publishing previews query the current
-remote tip and tags without fetching. They check that the branch contains
-HEAD and that the remote has no conflicting release. They report
-expected artifacts and pending checks. A successful preview does not
-verify upload permissions or archive metadata. No command creates tags,
-cleans directories, builds, pushes or publishes.
+A dry run reports checks and planned commands without modifying Git,
+building or uploading. Local build previews work offline. Publishing
+previews check the live remote branch and tags without fetching.
+Archive contents, credentials and upload authorization still need
+verification. A blocked check returns a nonzero status.
+
+## Build and publish
+
+Omit `--dry-run` to execute. The following sequence separates building
+from publishing so you can inspect the files before the upload.
+
+```bash
+ionbus-build release build --tag
+ionbus-build release send --dry-run
+ionbus-build release send
+```
+
+- **Build** creates the requested local tag and saves verified files in
+  `dist/`. Omit `--tag` to reuse a release tag already on HEAD, including
+  after a failed build. A newly created tag stays local until you push it.
+- **Send** publishes the saved artifacts for the current tag. Check the
+  exact version before running it. **All** builds and publishes in one run.
+  After a successful upload, run the printed Git push command yourself.
+- **Python** builds use a temporary export of tracked files and
+  `python -m build --no-isolation`. Install your project's build
+  requirements in the active environment. If the build frontend is
+  absent, a setuptools project can fall back to `setup.py`. The wheel
+  must contain the generated `_version.py`. Configure `import_name` if
+  the module name differs from the normalized distribution name.
+- **Conda** builds require `conda-build`. Set `IONBUS_BUILD_TMPDIR` to
+  an existing directory outside the checkout for a shorter temporary
+  path. The tool checks the rendered outputs, disables automatic uploads
+  and saves verified files under `dist/conda/<subdir>/`. Recipes using
+  `CONDA_SOURCE_SDIST_URL` need verified Python artifacts first.
+- **Credentials** are checked before the first upload. Use
+  `TWINE_PASSWORD` or a keyring entry for `https://upload.pypi.org/legacy/`
+  and `__token__`. Only production PyPI is supported. For Anaconda.org,
+  install `anaconda-client` and sign in. The CLI checks `whoami` and
+  reports the login separately from the target account.
+- **Recovery** starts by checking the remote services. Conda uploads
+  precede PyPI. A failure stops the sequence and reports confirmed and
+  outstanding files. Use `send-pip` or `send-conda` for a wholly outstanding
+  destination. If one destination partly succeeded, inspect each file
+  before retrying. The tool never forces a replacement or deletes a tag.
 
 The default release branch is `main` on `origin`. Set `branch` and `remote`
 in `[tool.ionbus-build]` to change them. The `ionbus` profile defaults to
@@ -286,8 +323,11 @@ Wheel planning currently supports pure-Python `py3-none-any` wheels only.
 
 This repository bootstraps from its own source. It does not declare
 itself as a build dependency. From the checkout root, run
-`python -m pytest -q` for tests or `python . release build --tag --dry-run` to
-preview a new release. Use the default `ionbus_build` checkout name
+`python -m pytest -q` for tests. Use `./release.sh build --tag --dry-run`
+or `release.bat build --tag --dry-run` to preview this checkout. Both
+wrappers run `python . release` with the supplied arguments. Bash also
+supports the optional `ENV_NAME` override via the local environment runner.
+Use the default `ionbus_build` checkout name
 for Pyright and ty.
 
 See the [agent guide](https://github.com/ionbus/ionbus_build/blob/main/README_AI.md)

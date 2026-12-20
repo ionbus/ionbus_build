@@ -18,17 +18,28 @@ For a local build before the first tag, set a package-specific development
 version for the build process.
 
 ```bash
-IONBUS_BUILD_VERSION_IONBUS_BUILD=1.0.0.dev0+g0000000 python -m build
+IONBUS_BUILD_VERSION_IONBUS_BUILD=0.0.1.0.dev0+g0000000 python -m build
 ```
 
 ## Preview a release
 
 Use an active Python 3.11+ environment with the release extra installed.
-From the root of this checkout, preview the first release using local code.
+For a commit already tagged, preview the existing version from the
+checkout with the following command.
 
 ```bash
-PYTHONPATH=.. python -m ionbus_build release all --tag --version 1.0.0 --dry-run
+PYTHONPATH=.. python -m ionbus_build release build --dry-run
 ```
+
+On the next untagged commit, preview the automatic increment. A subject
+without a version marker advances `0.0.0.0` to `0.0.1.0`.
+
+```bash
+PYTHONPATH=.. python -m ionbus_build release all --tag --dry-run
+```
+
+For a repository with no previous tags, use an explicit starting version
+such as `--tag --version 0.0.1.0`. Versions below 1 are supported.
 
 After installation, use `ionbus-build release` from the consuming project.
 Use `--tag` alone for automatic increments after the first release. Omit

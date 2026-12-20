@@ -94,7 +94,9 @@ def test_invalid_settings(project: Path, settings: str) -> None:
         load_config(project)
 
 
+@pytest.mark.parametrize("version", ["0.0.1.0", "1.0.0"])
 def test_first_release(
+    version: str,
     project: Path,
     capsys: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
@@ -106,20 +108,28 @@ def test_first_release(
     with patch("ionbus_build.release.cli.find_spec", return_value=True):
         assert (
             run(
-                ["release", "all", "--tag", "--version", "1.0.0", "--dry-run"]
+                ["release", "all", "--tag", "--version", version, "--dry-run"]
             )
             == 0
         )
     out, err = capsys.readouterr()
     assert "hidden-token" not in out + err
     assert "HEAD reachable from origin/main" in out
-    assert "git push origin 1.0.0" in out
+    assert f"git push origin {version}" in out
     assert "Conda skipped" in out
-    assert "IONBUS_BUILD_VERSION_SAMPLE_DIST=1.0.0" in out
-    assert "sample_dist-1.0.0-py3-none-any.whl" in out
+    assert f"IONBUS_BUILD_VERSION_SAMPLE_DIST={version}" in out
+    assert f"sample_dist-{version}-py3-none-any.whl" in out
     assert git(project, "show-ref") == before
     assert set(project.iterdir()) == files
     assert not (project / ".git/FETCH_HEAD").exists()
+
+
+def test_increment_from_zero_baseline(project: Path) -> None:
+    git(project, "tag", "0.0.0.0")
+    cfg = load_config(project)
+    assert plan_tag(cfg, create=False).version == "0.0.0.0"
+    git(project, "commit", "--allow-empty", "-qm", "Initial release")
+    assert plan_tag(cfg, create=True).version == "0.0.1.0"
 
 
 def test_tag_rules(project: Path) -> None:

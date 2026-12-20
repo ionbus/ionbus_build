@@ -80,7 +80,7 @@ projects. For example, a consuming project could use this configuration.
 
 ```toml
 [build-system]
-requires = ["setuptools>=71", "wheel", "ionbus-build>=1,<2"]
+requires = ["setuptools>=71", "wheel", "ionbus-build>=0.0.1.0,<2"]
 build-backend = "setuptools.build_meta"
 ```
 
@@ -125,7 +125,8 @@ builds need no duplicate prefix or distribution name in `setup.py`.
 
 If no source yields a version, raise `VersionNotFoundError`. Never
 substitute `0.0.0` or raw Git output. Validate the result before writing
-it. Keep `get_version` stable for identical inputs throughout 1.x.
+it. Keep `get_version` stable for identical inputs across the supported
+0.x and 1.x releases.
 The base library validates supported forms with the standard library.
 
 ### One version for Python and Conda
@@ -159,9 +160,9 @@ Remove the old Git-variable fallback as each repository migrates.
 
 Keep `auto_generate_tag` exclusively in IonBus Utils without deprecation.
 Document all three calculation functions and the policy objects below
-as public APIs with compatibility guaranteed throughout IonBus Build 1.x.
-IonBus Utils can then depend on `ionbus-build>=1,<2` and call the shared
-calculator directly without importing private functions.
+as public APIs with compatibility across supported 0.x and 1.x releases.
+IonBus Utils can then call the shared calculator directly without importing
+private functions.
 
 ```python
 # Existing callers
@@ -674,8 +675,13 @@ Build and release `ionbus-build` from its own checkout without a dependency
 on an installed copy of itself. Print the resolved implementation path.
 Test this with an older version installed and with none installed.
 
+Use the first published version that supplies the required APIs as the
+lower bound. The examples assume `0.0.1.0`, the default increment after
+the `0.0.0.0` baseline. Adjust the minimum if the first usable release
+differs. Do not require a 1.0 release to migrate consumers.
+
 Installing `ionbus-utils` must automatically install the base
-`ionbus-build>=1,<2` package. Declare it in Python runtime requirements
+`ionbus-build>=0.0.1.0,<2` package. Declare it in Python runtime requirements
 and the Conda recipe's `run` requirements. Build requirements and Conda
 `host` requirements alone cannot support callers after installation.
 
@@ -777,8 +783,8 @@ saved Conda artifact after temporary build cleanup.
    API first. Record the conflicting-marker correction separately.
 2. Create IonBus Build with versioning, tags, the IonBus profile and
    release tooling ported from fintech's helper and shell scripts.
-3. Release `ionbus-build` 1.0.0 from its checkout to PyPI and the
-   `ionbus` Conda channel.
+3. Publish the first tested release from the checkout to PyPI and the
+   `ionbus` Conda channel. Versions below 1 are supported.
 4. Install each published distribution and verify it outside the checkout.
 5. Migrate IonBus Utils to the shared build and release tools. Add the
    runtime dependency and compatibility wrappers, rerun the legacy tests,

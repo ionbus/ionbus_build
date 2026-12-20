@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=71", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ionbus-build"
+description = "Version calculation and build tools for Python projects"
+requires-python = ">=3.9"
+readme = "README.md"
+dynamic = ["version"]
+
+[project.optional-dependencies]
+release = ["build", "twine", "packaging"]
+
+[tool.ionbus-build]
+profile = "ionbus"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.black]
+line-length = 78
+
+[tool.pyright]
+extraPaths = [".."]
+
+[tool.ty.environment]
+extra-paths = [".."]

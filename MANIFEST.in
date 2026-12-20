@@ -1,0 +1,3 @@
+include _version.py ionbus_build_design.md
+include archive/iurp_feedback.md
+include tests/*.py

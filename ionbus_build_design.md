@@ -1,0 +1,798 @@
+# IonBus Build design for versioning and releases
+
+Revised 2026-12-20. This is the authoritative design for the planned
+implementation. The [prior review](archive/iurp_feedback.md) is historical.
+
+`ionbus-build` provides version calculation, tagging rules and one release
+command for Windows and Unix. External projects can use it independently.
+Existing IonBus Utils callers keep their imports and CLI commands.
+
+Each consumer keeps its package metadata, Conda recipe where applicable,
+thin wrappers and a small integration test. The shared tool replaces
+duplicated shell logic, fixed environment names, parsing of tagger logs
+and wildcard uploads.
+
+| Distribution | Runtime | Migration concern |
+| --- | --- | --- |
+| `ionbus-utils` | 3.9+ | Preserve existing Git callers |
+| `ionbus-parquet-cache` | 3.9+ | Remove the fixed environment |
+| `ionbus-fast-persist` | 3.9+ | Restore missing build inputs |
+| `ionbus-flapi` | 3.9+ | Verify six Conda outputs |
+| `ionbus-fintech` | 3.11+ | Port its artifact checks |
+| `ionbus-build` | 3.9+ | Bootstrap from its own checkout |
+
+All six projects use Python 3.11+ for packaging and release operations.
+
+## 1. Package layout and Python support
+
+```text
+ionbus_build/
+    __init__.py
+    version.py      # get_version and generated version files
+    tags.py         # public tag APIs, policies and errors
+    release/
+        __init__.py
+        __main__.py  # check Python version before loading release tools
+        config.py
+        git.py
+        artifacts.py
+        pypi.py
+        conda.py
+```
+
+### Runtime compatibility and build requirements
+
+Preserve Python 3.9 as the runtime minimum for `ionbus-utils`,
+`ionbus-parquet-cache`, `ionbus-fast-persist` and `ionbus-flapi`.
+This covers prebuilt wheels, Conda packages and direct imports from Git
+submodules with their runtime dependencies installed. Keep
+`ionbus-fintech` at Python 3.11+. Other projects choose their own minimum.
+
+IonBus Utils imports `ionbus_build.tags`, so the base IonBus Build
+package also needs `requires-python = ">=3.9"` and a Python 3.9-compatible
+Conda runtime. Keep its initializer and Git APIs importable without
+loading build tools. A submodule checkout must import without a generated
+`_version.py`. Use `"unknown"` if a package exposes `__version__` and
+the file is absent. Never calculate a version at import time.
+
+Require **Python 3.11 or later for packaging and every IonBus Build CLI
+command**. This covers `get_version()`, builds from source distributions,
+local builds, dry runs and official releases. Check the interpreter before
+importing `tomllib` or release-only modules. Keep the CLI launcher
+importable on older runtimes so it can explain the minimum version.
+
+Use Python 3.11+ in Conda `host` requirements and retain each package's
+runtime minimum in `run`. Utils, Parquet Cache and Fast Persist use
+a `# [py<311]` selector for `backports.strenum`. Ensure a `noarch` build
+on 3.11+ still supplies the backport on older runtimes. Check the
+resulting package dependencies and test the same artifact on both
+runtime versions.
+
+The release extra adds `build`, `twine` and `packaging`. Install
+`conda-build` and `anaconda-client` through Conda or Pixi.
+
+## 2. Build-time versioning
+
+Start with setuptools and keep `version` dynamic in `[project]`. Retain
+existing IonBus setuptools constraints during migration, including
+Flapi's higher minimum. Recommend a tested lower bound to outside
+projects. For example, a consuming project could use this configuration.
+
+```toml
+[build-system]
+requires = ["setuptools>=71", "wheel", "ionbus-build>=1,<2"]
+build-backend = "setuptools.build_meta"
+```
+
+In `setup.py`, pass the version to the existing package configuration.
+
+```python
+from setuptools import setup
+from ionbus_build.version import get_version
+
+setup(version=get_version(version_file="_version.py"))
+```
+
+The project root is the directory containing the project's
+`pyproject.toml`. Resolve `version_file` relative to that root, including
+paths such as `src/example_package/_version.py`. Include the generated
+file in both the wheel and source distribution. Use `tomllib` to read
+`[project].name` and the version settings in section 5. Python 3.11+
+builds need no duplicate prefix or distribution name in `setup.py`.
+
+### Version resolution in order of precedence
+
+1. Read only the override for this distribution, as defined below.
+2. Accept Conda's `PKG_VERSION` only when the normalized `PKG_NAME`
+   matches the current distribution.
+3. Treat the project as a Git checkout only when its resolved root
+   equals the resolved result of `git rev-parse --show-toplevel`. This
+   includes Git submodules. Use the exact matching tag on HEAD, removing
+   the configured prefix. Reject ambiguous matches.
+4. Outside a project checkout, use the unpacked sdist's `PKG-INFO` or
+   bundled version file. Ignore tags from any enclosing repository.
+   Never reuse a stale generated version in a development checkout.
+5. In an untagged project checkout, derive a development version from
+   the nearest reachable release. Ignore commit markers. Increment the
+   last numeric component for a stable tag or the RC number for an RC.
+   Append the commit distance and abbreviated Git hash.
+
+| Previous tag | After three commits |
+| --- | --- |
+| `1.2.3` | `1.2.4.dev3+gabc123` |
+| `1.2.3.4` | `1.2.3.5.dev3+gabc123` |
+| `1.2.3rc2` | `1.2.3rc3.dev3+gabc123` |
+
+If no source yields a version, raise `VersionNotFoundError`. Never
+substitute `0.0.0` or raw Git output. Validate the result before writing
+it. Keep `get_version` stable for identical inputs throughout 1.x.
+The base library validates supported forms with the standard library.
+
+### One version for Python and Conda
+
+The release tool exports `IONBUS_BUILD_VERSION_<DIST>` to its build
+subprocesses. Form `<DIST>` by uppercasing the distribution name and
+replacing each run of hyphens, dots or underscores with one underscore.
+For example, `ionbus-fintech` uses `IONBUS_BUILD_VERSION_IONBUS_FINTECH`.
+A dependency built from source ignores another project's override.
+Migrated projects ignore unscoped `IONBUS_BUILD_VERSION` and
+`GIT_DESCRIBE_TAG` values.
+
+Resolve the version before rendering the Conda recipe. Supply the same
+scoped variable to output discovery and the actual build. The recipe
+reads it directly and fails if it is missing, empty or invalid. For
+example, fintech's recipe can use this required lookup.
+
+```jinja
+{% set version = environ["IONBUS_BUILD_VERSION_IONBUS_FINTECH"] %}
+package:
+  name: ionbus-fintech
+  version: "{{ version }}"
+```
+
+Conda derives `PKG_VERSION` from that recipe. The package build can
+then consume the matching value without consulting Git again. Use the
+base distribution's version for every output of a multi-output recipe.
+Remove the old Git-variable fallback as each repository migrates.
+
+## 3. Git APIs, version policies and compatibility
+
+Keep `auto_generate_tag` exclusively in IonBus Utils without deprecation.
+Document all three calculation functions and the policy objects below
+as public APIs with compatibility guaranteed throughout IonBus Build 1.x.
+IonBus Utils can then depend on `ionbus-build>=1,<2` and call the shared
+calculator directly without importing private functions.
+
+```python
+# Existing callers
+from ionbus_utils.git_utils import auto_generate_tag, get_latest_tag
+
+# Standalone users
+from ionbus_build.tags import (
+    next_version,
+    next_version_from_components,
+    next_version_from_git,
+)
+```
+
+Keep the existing Git functions available through
+`ionbus_utils.git_utils.base_git` and
+`ionbus_utils.git_utils`. Use thin wrappers where necessary to preserve
+parameter names, positional arguments, defaults, return values and
+exceptions. Keep unrelated Git utilities in IonBus Utils.
+
+Preserve the existing command and its flags.
+
+```bash
+python -m ionbus_utils.git_utils.auto_tag .
+```
+
+The legacy command creates an annotated tag and pushes tags by default.
+Keep that behavior, including `--name-only`, `--debug` and
+`--throw-on-failure`. The new release command should keep tags local.
+Both commands can share the calculation without sharing push behavior.
+
+### Public API in `ionbus_build.tags`
+
+```python
+from __future__ import annotations
+
+from pathlib import Path
+
+
+def next_version(
+    previous_version: str,
+    subject: str,
+    *,
+    policy: VersionPolicy = DEFAULT_POLICY,
+) -> str:
+    ...
+
+
+def next_version_from_components(
+    release: tuple[int, ...],
+    prerelease_number: int | None,
+    subject: str,
+    *,
+    policy: VersionPolicy = DEFAULT_POLICY,
+) -> str:
+    ...
+
+
+def next_version_from_git(
+    repo_dir: str | Path = ".",
+    *,
+    policy: VersionPolicy = DEFAULT_POLICY,
+) -> str:
+    ...
+```
+
+`next_version` parses a string and delegates to the public
+`next_version_from_components` calculator. Both are pure functions.
+For example, these calls both return `"1.3.0.0"`.
+
+```python
+next_version("1.2.3.4", "Improve caching #minor")
+next_version_from_components(
+    release=(1, 2, 3, 4),
+    prerelease_number=None,
+    subject="Improve caching #minor",
+)
+```
+
+`next_version_from_git` discovers the previous version, reads the subject
+with `git log -1 --format=%s` and delegates to `next_version`. None of the
+three functions creates or pushes tags.
+
+### Version policy
+
+Expose an immutable `VersionPolicy` and two public presets through
+`ionbus_build.tags`. Use `str, Enum` for Python 3.9 compatibility.
+
+```python
+from dataclasses import dataclass
+from enum import Enum
+
+
+class VersionRules(str, Enum):
+    STANDARD = "standard"
+    LEGACY = "legacy"
+
+
+class MarkerMatching(str, Enum):
+    EXACT = "exact"
+    PREFIX = "prefix"
+
+
+class UnknownMarker(str, Enum):
+    RAISE = "raise"
+    IGNORE = "ignore"
+
+
+@dataclass(frozen=True)
+class VersionPolicy:
+    rules: VersionRules = VersionRules.STANDARD
+    tag_prefix: str = ""
+    marker_matching: MarkerMatching = MarkerMatching.EXACT
+    unknown_markers: UnknownMarker = UnknownMarker.RAISE
+    ignore_issue_references: bool = True
+
+
+DEFAULT_POLICY = VersionPolicy()
+LEGACY_POLICY = VersionPolicy(
+    rules=VersionRules.LEGACY,
+    marker_matching=MarkerMatching.PREFIX,
+    unknown_markers=UnknownMarker.RAISE,
+    ignore_issue_references=False,
+)
+```
+
+Use `policy.rules` to select trailing PR number handling, permitted
+component counts for increments, increment mapping and RC behavior.
+Never branch on `policy is LEGACY_POLICY`. A copy made with
+`dataclasses.replace(LEGACY_POLICY, tag_prefix="v")` retains all
+legacy calculation rules. Only the prefix used for Git discovery and string
+parsing changes.
+IonBus Utils passes `policy=LEGACY_POLICY` to
+`next_version_from_components` after parsing the previous tag.
+
+### Git discovery for the new API
+
+Filter both annotated and lightweight tags by the configured prefix
+and full version grammar. Ignore unrelated tags such as `reviewed`.
+For automatic calculation or new tag creation, one matching tag on
+HEAD raises `AlreadyTaggedError`. Multiple matching tags on HEAD are
+ambiguous and raise `VersionConflictError`. Building an existing tagged
+release requires exactly one matching tag on HEAD.
+
+Use the nearest reachable matching tag in Git history, following
+`git describe --tags` semantics. A maintenance branch can advance from
+`1.8.3.2` to `1.8.3.3` even when another branch has reached `2.0.0.0`.
+
+1. Run `git describe --tags --abbrev=0`. For a configured prefix, add
+   a coarse `--match` filter such as `--match 'v*'`.
+2. Validate the returned tag in Python against the prefix and full
+   grammar. If it fails, append `--exclude <rejected-tag>` and retry,
+   retaining all previous exclusions and the original prefix filter.
+3. Stop at the first valid tag. Raise `NoPreviousTagError` when no
+   matching reachable tags remain. Report genuine Git failures as
+   `GitCommandError`. A nonzero exit alone cannot distinguish the two.
+
+### Duplicate versions and release ordering
+
+Use `packaging.version.Version` in the release command for comparison.
+Keep the original component count for increment calculations. Compare
+a proposed new release against all local release tags, including tags
+on other branches. Include bare numeric tags, conventional `v` tags and
+the configured prefix when detecting collisions, even if normal version
+discovery selects only one prefix. Ignore unrelated tags.
+
+Reject an existing tag name or an equivalent release with
+`VersionConflictError`. For example, `v1.2.3`, `1.2.3` and `1.2.3.0`
+collide. Equality is never a downgrade. This check applies to creating
+a new release. A later build or upload can reuse its own verified tag.
+
+### Separate legacy behavior from new defaults
+
+| Case | Existing IonBus Utils API | IonBus Build defaults |
+| --- | --- | --- |
+| Marker matching | Preserve case-insensitive prefix matching, including `#include` as `#Inc` and `#Production` as `#Prod`. | Match whole markers case-insensitively, including `#bugfix`. |
+| Unknown hashtags | Raise for `fixes #123 in parser`. Strip a trailing PR number such as ` #45`. | Ignore numeric issue references such as `#123`. Raise on unknown words such as `#minr` or `#include` by default. Allow configuration. |
+| Conflicting version markers | Raise `RuntimeError` as intended. | Raise `VersionConflictError`. |
+| Three-part versions | Preserve the `RuntimeError` for `#bugfix` on `1.2.3`. | Support a three-part mapping where `#bugfix` increments the patch component. |
+| Git lookup | Preserve `None` when `get_latest_tag` receives empty output from a failed lookup. | `next_version_from_git` raises `NoPreviousTagError` for a missing tag and `GitCommandError` for Git failures. |
+| Publishing tags | The legacy CLI runs `git push --tags`. | Never push automatically. |
+
+**One intentional correction.** Conflicting markers such as `#minor #bugfix`
+currently cause an accidental `AttributeError` because the diagnostic reads
+`TagVersion.Name`. Use the enum member's `.name` and test for the intended
+`RuntimeError` with both conflicting markers identified.
+
+Keep `num_prev_commits` in both legacy signatures. The current
+`auto_generate_tag` ignores it, while `get_latest_tag(use_log=True)`
+uses it to limit the log search.
+
+### Standard markers and merge commits
+
+Match whole markers case-insensitively in the HEAD subject. The complete
+standard vocabulary is below. Aliases select the same action.
+
+| Action | Markers |
+| --- | --- |
+| Major | `#major` |
+| Minor | `#minor` |
+| Incremental | `#inc`, `#incremental` |
+| Bugfix | `#bugfix`, `#bug`, `#fix`, `#patch` |
+| Release candidate | `#rc` |
+| Promotion | `#prod`, `#production` |
+
+Ignore numeric references including `#45` and `(#45)` by default.
+Both `Improve caching #minor #45` and `Improve caching #minor (#45)`
+select a minor increment. Preserve the legacy distinction between a
+trailing bare PR number and a parenthesized reference.
+
+When automatically calculating from a merge commit with no recognized
+marker, warn that only the merge subject is considered. Report the
+default increment or RC progression in both normal and dry runs.
+Never infer a marker from merged branch history.
+
+### Version increments for the new API
+
+| Marker | From `1.2.3` | From `1.2.3.4` |
+| --- | --- | --- |
+| `#major` | `2.0.0` | `2.0.0.0` |
+| `#minor` | `1.3.0` | `1.3.0.0` |
+| `#inc` | `1.2.4` | `1.2.4.0` |
+| `#bugfix` or `#patch` | `1.2.4` | `1.2.3.5` |
+| No marker | `1.2.4` | `1.2.4.0` |
+| `#rc` | `1.2.4rc1` | `1.2.4.0rc1` |
+| `#minor #rc` | `1.3.0rc1` | `1.3.0.0rc1` |
+| `#bugfix #rc` | `1.2.4rc1` | `1.2.3.5rc1` |
+
+Automatic increments require exactly three or four numeric components.
+Raise `InvalidTagError` for any other count, including `1.2` and
+`1.2.3.4.5`. Explicit versions and build-time version retrieval can
+accept other valid component counts. A subject containing only an issue
+reference follows the no-marker rule.
+
+### Release candidates and promotion
+
+On a stable version, `#rc` applies the selected or default increment and
+appends `rc1`. During an RC cycle the numeric release stays fixed.
+
+| Marker | From `1.2.3rc2` | From `1.2.3.4rc2` |
+| --- | --- | --- |
+| No marker | `1.2.3rc3` | `1.2.3.4rc3` |
+| `#rc` | `1.2.3rc3` | `1.2.3.4rc3` |
+| `#prod` | `1.2.3` | `1.2.3.4` |
+
+The new policy raises `VersionConflictError` for `#rc` and `#prod`
+together, for `#prod` on a stable release, or for any explicit increment
+marker during an RC cycle. Preserve the existing legacy behavior,
+including its handling of ignored increments during an RC cycle.
+
+### Explicit versions and downgrades
+
+Use `--tag --version X` for the first release without a prior tag.
+Use `--version` to leave an RC cycle without promoting it first. For
+example, from `1.2.3rc2`, either `--version 1.3.0` or
+`--version 1.3.0rc1` bypasses automatic marker calculation.
+
+Compare the requested version with the nearest reachable release using
+numeric version ordering, with RCs preceding the corresponding final
+release. Reject a downgrade with `VersionConflictError` by default.
+Require both an explicit `--version` and `--allow-downgrade` to proceed.
+Reject the flag on its own. For example, to rehearse a downgrade from
+`1.2.3.5` to a previously unused `1.2.3.4`, run
+
+```bash
+ionbus-build release all --tag --version 1.2.3.4 --allow-downgrade --dry-run
+```
+
+The override relaxes only the ordering check. Keep format, branch,
+clean-tree, HEAD and duplicate-tag checks in force. Never overwrite
+an existing tag.
+
+### Parse each tag once
+
+The new API uses a standard-library parser with the default grammar
+`N(.N)*(rcN)?`, where each `N` is a sequence of decimal digits. Allow
+projects to configure a prefix such as `v`. This grammar applies to Git
+tags. Generated development versions may include a distance and hash.
+
+`next_version` always uses this parser. Selecting `VersionRules.LEGACY`
+changes the calculation rules without expanding the string grammar.
+For example, `next_version("1.2.3a1", "Update", policy=LEGACY_POLICY)`
+raises `InvalidTagError`. The legacy wrapper can parse that
+alpha tag and call
+`next_version_from_components((1, 2, 3), 1, "Update", policy=LEGACY_POLICY)`,
+which returns `"1.2.3rc2"`.
+
+The legacy wrapper parses exclusively with `packaging.version.Version`.
+Invalid input already raises `packaging.version.InvalidVersion` directly.
+Pass the parsed release tuple, optional pre-release number, commit subject
+and policy into the shared calculator. Pass the number for any pre-release
+letter, including zero. Use `None` when there is no pre-release. The
+legacy calculation ignores the letter, post-release suffix and epoch.
+
+Capture these legacy results with no marker in the commit subject.
+
+| Previous tag | Next version | Reason |
+| --- | --- | --- |
+| `v1.2.3` | `1.2.4` | The legacy parser accepts the prefix. |
+| `1.2.3a1`, `1.2.3b1`, `1.2.3rc1` | `1.2.3rc2` | Each pre-release number advances to the next RC. |
+| `1.2.3.post1` | `1.2.4` | The post-release number is ignored. |
+| `1!2.0.3` | `2.0.4` | Only the release tuple survives. |
+| `1!2.0` | `RuntimeError` | The tuple `(2, 0)` lacks a third component. With `#minor` the result is `2.1`. |
+
+The legacy increment accepts any component count containing the
+requested position. Zero each component to its right. Include these
+additional characterization cases.
+
+| Previous | Subject marker | Legacy result |
+| --- | --- | --- |
+| `1.2.3.4.5` | None | `1.2.4.0.0` |
+| `1.2.3.4.5` | `#bugfix` | `1.2.3.5.0` |
+| `1` | `#major` | `2` |
+| `1.2` | `#major` | `2.0` |
+| `1.2.3.4` | `#prod` | `1.2.4.0` |
+| `1.2.3.4rc2` | `#major` | `1.2.3.4rc3` |
+
+Test discovery separately. The legacy `git describe` path takes the text
+before the first hyphen, so `1.2.3-rc1` reaches the parser as `1.2.3`.
+
+### Exceptions for the new API
+
+```python
+class IonBusBuildError(Exception):
+    pass
+
+
+class GitCommandError(IonBusBuildError):
+    pass
+
+
+class InvalidTagError(IonBusBuildError, ValueError):
+    pass
+
+
+class UnknownMarkerError(IonBusBuildError, ValueError):
+    pass
+
+
+class VersionConflictError(IonBusBuildError, RuntimeError):
+    pass
+
+
+class VersionNotFoundError(IonBusBuildError, RuntimeError):
+    pass
+
+
+class NoPreviousTagError(IonBusBuildError, RuntimeError):
+    pass
+
+
+class AlreadyTaggedError(IonBusBuildError, RuntimeError):
+    pass
+```
+
+Callers can catch all IonBus Build errors through `IonBusBuildError`.
+Use `InvalidTagError` for malformed tags or unsupported component counts,
+`UnknownMarkerError` for unrecognized markers such as `#minr`, and
+`VersionConflictError` for incompatible markers or release states.
+
+The IonBus Utils wrapper translates two calculator errors into
+`RuntimeError` and preserves their legacy messages.
+
+| Calculator error | Example legacy message |
+| --- | --- |
+| `UnknownMarkerError` | `Unknown tag #123 found` |
+| `InvalidTagError` for insufficient components | `Version [2, 0] is too short` |
+
+Limit the second translation to insufficient components. Malformed
+legacy input still raises `packaging.version.InvalidVersion` during parsing.
+
+## 4. Release command
+
+```bash
+ionbus-build release all --tag --dry-run
+```
+
+- Keep the existing modes and flags (`all`,
+  `build`, `send`, `build-pip`, `send-pip`, `build-conda`, `send-conda`,
+  `--tag`, `--any-branch`, `--allow-dirty`). `release.sh` and
+  `release.bat` become thin wrappers that check `python` exists, keep the
+  optional Bash `ENV_NAME` override, and invoke the shared command.
+- Check that Python belongs to the active environment. Require a clean
+  tree on `main` by default. Allow `--any-branch` to override the branch
+  check. Restrict `--allow-dirty` to local `build-conda` without `--tag`.
+- With `--tag`, calculate the next version or use `--version` as described
+  in section 3. Create an annotated local tag and verify it on HEAD.
+  If verification fails after creation, report the tag and show
+  `git tag -d <tag>` for manual recovery. Never delete it automatically.
+  Without `--tag`, use the existing verified release tag. Recheck the
+  release version before each build or upload.
+- A read-only dry run reports the active
+  environment, tool version, branch, working tree status, current and
+  proposed versions, expected artifact names, planned commands and
+  destinations. It separates checks that passed from checks that need a
+  future build. It never creates tags, cleans directories, builds or
+  uploads.
+- Keep package-specific tests outside the tool until a workflow needs
+  hooks.
+
+### Remote and credential preflight
+
+Local builds can run offline. Before any publishing mode (`all`, `send`,
+`send-pip` or `send-conda`), verify that the release commit is reachable
+from the current remote release branch. Default to `origin/main`. Query
+the remote for the current tip and verify ancestry against that commit.
+A stale local tracking reference alone is insufficient. If the tip is
+unavailable locally, report that a fetch is needed. Dry runs never fetch
+or modify refs.
+
+Fail closed if reachability cannot be established. Allow an explicit
+`--allow-unpushed` override and display the bypass prominently.
+`--any-branch` alone does not waive the remote check. Report remote status
+in publishing dry runs. Never push automatically. After publication,
+print the exact command using the actual remote and tag, for example
+`git push origin 1.5.0.0`.
+
+Check credential availability before uploading. For PyPI, report whether
+a token or keyring credential was found and label upload authorization
+unverified. For Anaconda.org, run `anaconda whoami` against the target
+service and report the authenticated identity separately from the
+destination account. A successful login alone cannot establish write
+access to the target. Never print credentials, including in dry runs.
+
+### Publication order and recovery
+
+1. Validate the environment, repository and remote. Build all requested
+   distributions when the mode includes builds.
+2. Check all requested artifacts, upload tools and credentials before the
+   first upload. Stop if any required check fails.
+3. Upload the verified Conda outputs to Anaconda.org first when requested.
+4. Upload the verified wheel and source archive to PyPI when requested.
+   PyPI reserves uploaded filenames even after deletion.
+
+If any upload fails, report each completed and outstanding artifact.
+Never remove or replace a published artifact automatically. Use
+`send-pip` or `send-conda` to recover an outstanding destination after
+reviewing the remote state. A partially completed destination requires
+checking which files succeeded before retrying.
+
+### Artifact handling
+
+- For Python builds use `python -m build` with the existing setuptools
+  fallback. Select the exact wheel and source archive for the distribution
+  and version. Accept either hyphenated or underscored source archive
+  names and reject ambiguity. Verify the wheel's runtime version, both
+  archives' metadata and the Conda package identity before publication.
+- **Conda builds in temporary storage.** Use a fresh directory under the
+  system temporary directory for each build, with an override for long
+  Windows paths. Keep build trees outside the repositories and their
+  parent workspace. Pass the same `--croot` when finding the output path
+  and when building. Copy the verified package to `dist/conda/<subdir>/`
+  before cleaning up. A later `send` or `send-conda` verifies and uploads
+  that saved package. Cleaning Python build output leaves `dist/conda/`
+  alone.
+
+### Flapi's multi-output Conda recipe
+
+Treat `example_flapi_server/ionbus_flapi` as its own Git project when
+checked out as a submodule. Use its tags independently of the example
+server. Keep Flapi's `setuptools>=77.0.3` build requirement.
+
+For Flapi, pass the verified source archive's local file URI through
+`CONDA_SOURCE_SDIST_URL`. Verify and retain all six Conda outputs under
+`dist/conda/<subdir>/` before cleaning up the temporary build directory.
+The recipe produces `ionbus-flapi` and five variants with suffixes
+`-flask`, `-flask-dash`, `-fastapi`, `-robyn` and `-all`. Keep the
+expected names in the consuming project's configuration. Require one
+archive per expected name at the release version. Test that a missing,
+duplicate or mismatched output blocks the entire combined upload.
+
+## 5. Configuration
+
+Use `[tool.ionbus-build]` in `pyproject.toml`. Outside projects default
+to the `conda-forge` channel with no Anaconda account. Skip Conda steps
+when there is no recipe. Projects can use the standard marker rules or
+supply an explicit version. The IonBus profile configures distribution
+settings independently of the legacy Git API policy.
+
+The `ionbus` profile selects the `conda-recipe` directory, channels
+`ionbus` then `conda-forge`, and the `ionbus` Anaconda account.
+
+```toml
+[tool.ionbus-build]
+profile = "ionbus"
+
+# Optional. These values show the standard defaults.
+[tool.ionbus-build.version]
+tag_prefix = ""
+rules = "standard"
+marker_matching = "exact"
+unknown_markers = "raise"
+ignore_issue_references = true
+```
+
+Map these keys directly to `VersionPolicy` fields. Accept the enum values
+from section 3 and reject unknown keys or invalid values. Setting only
+`rules = "legacy"` changes the calculation rules. The full legacy preset
+also changes marker matching and issue handling. Both the CLI and
+`get_version` use the same prefix. The runtime Git APIs accept an
+explicit policy and require no TOML reader.
+
+Read the distribution name from `[project].name`. Derive the import name
+by replacing hyphens with underscores and allow an explicit override.
+Strip the configured prefix from the verified Git tag to obtain the
+package version. Check each artifact against that version.
+
+## 6. Bootstrapping and dependencies
+
+Build and release `ionbus-build` from its own checkout without a dependency
+on an installed copy of itself. Print the resolved implementation path.
+Test this with an older version installed and with none installed.
+
+Installing `ionbus-utils` must automatically install the base
+`ionbus-build>=1,<2` package. Declare it in Python runtime requirements
+and the Conda recipe's `run` requirements. Build requirements and Conda
+`host` requirements alone cannot support callers after installation.
+
+- Keep `ionbus-build` independent of `ionbus-utils`. Its initializer and
+  tag module must run on Python 3.9+ using only the standard library.
+- Keep fintech's direct runtime requirement of `ionbus-utils>=1.4.0.0`.
+  Packages that only use IonBus Build during builds need it in
+  `[build-system].requires` and Conda `host` only.
+- Reserve `ionbus-build[release]` for release environments running Python
+  3.11+. Install Conda tooling separately through Conda or Pixi.
+  Ordinary Git API users should never need Twine or the release extra.
+
+Use the published package in every consuming repository. Document the
+minimum release tool version in each development environment and link
+each repository's `RELEASING.md` to the shared guide in IonBus Build.
+
+## 7. Tests
+
+Start with characterization tests in IonBus Utils before creating the
+new package. Run them against the existing code and record the conflicting
+marker bug separately. After migration, rerun them through both legacy
+import paths. Test the new API against its own defaults from section 3.
+Exercise every row of the increment, RC and legacy parsing tables. Test
+`#patch` in both formats, whole-marker case handling, unsupported counts,
+all rejected RC transitions and the specific exceptions above.
+Assert the two translated legacy exception types and messages. Compare
+string and component calculations under the same policy only for inputs
+accepted by both parsers with the configured prefix. Separately test
+legacy-only strings through the wrapper and verify that the new parser
+rejects them even with legacy calculation rules. Copy `LEGACY_POLICY`
+with `replace` and verify that changing the prefix preserves all four
+legacy behaviors.
+
+Use real temporary Git repositories for characterization and Git lookup
+tests. The legacy parser expects a closing parenthesis and a space
+after Git decorations.
+Mocking an undecorated line can silently skip every marker. Include a
+`#minor` case whose result visibly differs from the default increment.
+Cover annotated and lightweight tags, detached HEAD, multiple commits
+since a tag, missing tags, unrelated tags, one or multiple version tags
+on HEAD, configured prefixes, maintenance branches, merges and Git
+command failures. Include multiple consecutive invalid tags to exercise
+cumulative exclusions and a history with no valid tags to exercise
+exhaustion. Test explicit exits from RC cycles, rejected and
+authorized downgrades, a missing explicit version and a duplicate tag
+on another branch even with the override enabled.
+
+Mock pushes in CLI tests. Assert the exact legacy push command
+`git push --tags` and verify that `--name-only` neither tags nor pushes.
+Verify that the new release command never pushes.
+
+Build once on Python 3.11+ and install the resulting wheels and Conda
+packages in separate Python 3.9 and 3.10 environments. Exercise all four
+runtime-compatible projects and their submodule imports without generated
+version files. Verify that installing IonBus Utils pulls in the base
+IonBus Build package and that Git tag calculation works without the
+release extra. Include Fast Persist's `StorageKeys` import to exercise
+its `StrEnum` fallback. Import Flapi from its submodule without a
+generated version file and check the `"unknown"` fallback.
+
+On Python 3.9 and 3.10, verify that `get_version()` and IonBus Build commands
+report the Python 3.11 minimum before loading build dependencies. Check
+for a nonzero CLI exit without a traceback. On Python 3.11+, build a
+wheel from an unpacked source archive without Git and verify the version.
+Exercise the release dry run in a configured environment.
+
+Keep shared release tests in IonBus Build, including a missing Conda
+artifact blocking a combined upload. Retain a small integration test in
+each consumer for its configuration, package name and artifact names.
+
+Test version resolution from isolated source archives without Git,
+Conda builds, exact tags and untagged checkouts on Python 3.11+.
+Check for stale artifacts, inconsistent metadata and unintended
+side effects during dry runs. Verify that a later upload can find the
+saved Conda artifact after temporary build cleanup.
+
+### Regression cases for release safety
+
+- Verify all aliases, parenthesized and bare PR numbers, unknown
+  hashtags, and warnings on unmarked merge commits.
+- Check that equivalent versions on other branches fail even with
+  `--allow-downgrade`. Allow rebuilding the verified current release.
+- Build two distributions in the same environment. Confirm that neither
+  inherits the other's scoped version or a mismatched Conda version.
+  Verify that a missing scoped override fails Conda recipe rendering.
+- Unpack an sdist inside a differently tagged repository. Verify its
+  bundled metadata, both archives' version files and the resulting wheel.
+  Cover stable and RC development versions and missing version sources.
+- Simulate stale tracking refs, unpushed commits, offline local builds
+  and explicit remote overrides. Verify credential redaction and manual
+  tag-push instructions.
+- Mock both destinations. Assert Conda-first ordering, no PyPI upload
+  after any Conda failure, no automatic deletion, and full preflight
+  of Flapi's six outputs before any upload.
+
+## 8. Migration order
+
+1. Write characterization tests against the existing IonBus Utils Git
+   API first. Record the conflicting-marker correction separately.
+2. Create IonBus Build with versioning, tags, the IonBus profile and
+   release tooling ported from fintech's helper and shell scripts.
+3. Release `ionbus-build` 1.0.0 from its checkout to PyPI and the
+   `ionbus` Conda channel.
+4. Install each published distribution and verify it outside the checkout.
+5. Migrate IonBus Utils to the shared build and release tools. Add the
+   runtime dependency and compatibility wrappers, rerun the legacy tests,
+   verify both installation paths and release IonBus Utils.
+6. Migrate fintech. Retain integration coverage and remove the local
+   release helper and duplicated tests once shared coverage passes.
+7. Migrate fast persist. Include the missing requirements file, remove
+   setup debugging and replace `setuptools-git-versioning`.
+8. Migrate parquet cache. Remove the hard-coded environment, scraped tag
+   output and wildcard uploads.
+9. Migrate Flapi. Preserve its source archive input and multi-output
+   checks, remove the fixed environment and replace the `0.0.0` import
+   fallback with `"unknown"`.
+
+## Remaining publication decision
+
+Confirm the license for IonBus Build before publishing it for external use.

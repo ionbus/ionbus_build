@@ -9,7 +9,7 @@ license = "MIT"
 license-files = ["LICENSE"]
 description = "Version calculation and build tools for Python projects"
 requires-python = ">=3.9"
-readme = "README.md"
+readme = "README_PIP.md"
 dynamic = ["version"]
 
 [project.urls]

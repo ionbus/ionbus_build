@@ -23,6 +23,7 @@ def test_bootstrap(tmp_path: Path) -> None:
         "setup.py",
         "pyproject.toml",
         "README.md",
+        "README_PIP.md",
         "MANIFEST.in",
         "LICENSE",
     ):
@@ -57,6 +58,7 @@ def test_bootstrap(tmp_path: Path) -> None:
         names = source.getnames()
         assert f"ionbus_build-{version}/_version.py" in names
         assert f"ionbus_build-{version}/LICENSE" in names
+        assert f"ionbus_build-{version}/README_PIP.md" in names
         assert not any(
             name.endswith(("iurp_feedback.md", "ionbus_build_design.md"))
             for name in names
@@ -82,7 +84,10 @@ def test_bootstrap(tmp_path: Path) -> None:
         assert "ionbus_build/release/cli.py" in result.namelist()
         info = f"ionbus_build-{version}.dist-info"
         assert f"{info}/licenses/LICENSE" in result.namelist()
-        assert b"License-Expression: MIT" in result.read(f"{info}/METADATA")
+        metadata = result.read(f"{info}/METADATA").decode()
+        assert "License-Expression: MIT" in metadata
+        description = (checkout / "README_PIP.md").read_text(encoding="utf-8")
+        assert metadata.split("\n\n", 1)[1].strip() == description.strip()
         entry = f"{info}/entry_points.txt"
         assert b"ionbus-build = ionbus_build.release:main" in result.read(
             entry

@@ -44,6 +44,12 @@ and wheel requirements. In `[project]`, keep `name`, remove a static
 providers after checking their other uses. Only add a runtime dependency if
 the shipped code imports the helper.
 
+For IonBus packages, use `README.md` for the repository guide and
+`README_PIP.md` for the shorter PyPI description. Set
+`readme = "README_PIP.md"` under `[project]`. Include the file in the
+sdist and use absolute URLs for links on PyPI. Preserve another project's
+existing README convention unless a change is requested.
+
 ### 4. Wire the existing setup call
 
 Import `get_version` from `ionbus_build.version`. Pass
@@ -82,6 +88,13 @@ except ModuleNotFoundError as exc:
     __version__ = "unknown"
 ```
 
+Use `importlib.metadata.version("example-tools")` to inspect the installed
+distribution. Read `example_tools.__version__` to check the imported code.
+If they differ, inspect `example_tools.__file__` for a checkout shadowing
+the installed wheel and check whether the generated file is stale.
+Rebuild or reinstall after changing commits. Do not call `get_version()`
+to inspect the installed version. It writes to the source tree.
+
 ### 7. Match existing tags
 
 For `v1.2.3` set `tag_prefix = "v"` under `[tool.ionbus-build.version]`.
@@ -119,6 +132,8 @@ history or artifacts. Never create test tags in the user's repository.
    Inspect the wheel with `python -m zipfile -l PATH_TO_WHEEL` and the
    source archive with `python -m tarfile -l PATH_TO_SDIST`. Confirm the
    generated file appears in both and the sdist contains `PKG-INFO`.
+   For IonBus packages, verify that the sdist contains `README_PIP.md`
+   and that the wheel's `METADATA` description matches that file.
 3. Install the exact wheel in a fresh environment. Change to a directory
    outside the checkout. Adapt the following check to the actual names
    and expected version. Test the minimum runtime separately if available.
@@ -197,5 +212,6 @@ ty check .
 git diff --check
 ```
 
+Keep [README_PIP.md](README_PIP.md) concise and accurate for PyPI.
 Update the README and this guide when public behavior changes. Keep
 future proposals in the design document separate from working commands.

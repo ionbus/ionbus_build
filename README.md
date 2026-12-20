@@ -15,6 +15,11 @@ editable installs. The optional `ionbus-build release` command previews
 a release. It never creates tags, builds packages, pushes or uploads.
 Use your existing release process to perform those steps.
 
+This guide covers integration and release planning.
+[README_PIP.md](README_PIP.md) supplies the shorter PyPI project
+description. [README_AI.md](README_AI.md) gives agents a migration
+and verification checklist.
+
 ## Add it to a setuptools project
 
 Use Python 3.11 or later for builds and release previews. A project that
@@ -42,6 +47,10 @@ readme = "README.md"
 dynamic = ["version"]
 ```
 
+The example uses the repository README for PyPI. To publish a shorter
+description, set `readme = "README_PIP.md"` under `[project]` and include
+that file in the source distribution. IonBus Build uses this convention.
+
 The build frontend installs `ionbus-build` in the isolated build
 environment. Your users do not need it at runtime unless
 your code imports its APIs. If you use a private package index, make sure
@@ -64,8 +73,17 @@ from ionbus_build.version import get_version
 setup(version=get_version(version_file="src/example_tools/_version.py"))
 ```
 
-The function returns the version and writes a Python file containing
-`__version__`. If your repository root is itself the package directory,
+On a clean checkout tagged `1.2.3`, `get_version()` returns the string
+`"1.2.3"` to setuptools and writes this line to
+`src/example_tools/_version.py`.
+
+```python
+__version__ = "1.2.3"
+```
+
+Setuptools records the returned string in the distribution metadata.
+The generated file lets your package expose the same value at runtime
+without invoking Git. If the repository root is the package directory,
 use `get_version()` with its default path, `_version.py`.
 
 - Add `/src/example_tools/_version.py` to `.gitignore` so a build does
@@ -102,6 +120,27 @@ python -c "from importlib.metadata import version; print(version('example-tools'
 ```
 
 Use the exact wheel filename if the directory contains several versions.
+
+## Which version do you need?
+
+Suppose the most recent tag is `1.2.3.4` and the next commit has the
+subject `Improve caching #minor`. With a clean working tree and no
+overrides, these three operations answer different questions.
+
+| Question | How to answer it | Example result |
+| --- | --- | --- |
+| What would I build from this checkout? | `python -m build` calls `get_version()` | `1.2.3.5.dev1+gabc123` |
+| What release would I tag next? | `next_version_from_git()` with the default policy | `1.3.0.0` |
+| What is installed in this environment? | `importlib.metadata.version("example-tools")` | `1.2.3.4` if the last release is still installed |
+
+In the development version, `1.2.3.5` advances the last component,
+`dev1` means one commit since the tag, and `gabc123` identifies that
+commit. The `#minor` marker affects release planning only. Once you tag
+the clean commit `1.3.0.0`, a new build uses `1.3.0.0`.
+
+`__version__` reflects the generated file from the last build or editable
+install. Moving HEAD alone does not refresh it. An unbuilt checkout
+using the agent guide's fallback reports `"unknown"` when the file is absent.
 
 ## How the build gets its version
 

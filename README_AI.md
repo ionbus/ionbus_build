@@ -2,8 +2,34 @@
 
 Use this guide to integrate `ionbus-build` into a Python project or maintain
 the helper itself. The [README](README.md) contains a complete setuptools
-example. The [design](ionbus_build_design.md) also describes future
-features. Check current behavior against the code before acting.
+example. The [design](ionbus_build_design.md) records migration status
+and implementation details. Check current behavior against the code before acting.
+
+## Quick start for an existing package
+
+The `--push` option requires IonBus Build 0.1.0.0 or later.
+Use the installed `ionbus-build` command from the consuming repository
+root in a Python 3.11+ release environment. Check `ionbus-build release --help`,
+the working tree, branch, current tag and latest commit subject. For a
+clean, pushed release commit with a previous reachable tag, preview with
+
+```bash
+ionbus-build release all --tag --push --dry-run
+```
+
+Report the calculated version, destinations and any blocked checks.
+Stop here for a preview request. Only with authorization to tag, publish
+and push, run
+
+```bash
+ionbus-build release all --tag --push
+```
+
+Omit `--tag` in both commands if HEAD already carries the release tag.
+Let the CLI calculate new versions. If an existing project appears to
+have no prior release, check `git tag --merged HEAD` and the checkout
+history before considering an override. See the
+[release guide](README.md#build-and-publish) for setup and recovery.
 
 ## IonBus layout rule
 
@@ -26,7 +52,8 @@ non-IonBus projects.
 
 Use Python 3.11+ for builds, editable installs and release previews. Keep
 the base package and tag API importable on Python 3.9+. Do not raise a
-consumer's runtime minimum solely for this build dependency.
+consumer's runtime minimum solely for this build dependency. On 3.9 and
+3.10 the CLI prints the minimum version and exits with status 2.
 
 ## Integrate a consuming project
 
@@ -47,7 +74,7 @@ as a side effect.
 
 ### 3. Declare the helper
 
-Add `ionbus-build` to `[build-system].requires`. Keep existing setuptools
+Add `ionbus-build>=0.0.1.0,<2` to `[build-system].requires`. Keep existing setuptools
 and wheel requirements. In `[project]`, keep `name`, remove a static
 `version` and add `"version"` to `dynamic` once. Remove competing version
 providers after checking their other uses. Only add a runtime dependency if
@@ -71,7 +98,17 @@ IonBus Build itself uses the bootstrap described below.
 
 ### 5. Keep generated files out of Git and in distributions
 
-Use `/_version.py` in the root `.gitignore`. Verify it with
+Commit these entries in the root `.gitignore` before importing or building.
+
+```gitignore
+/_version.py
+__pycache__/
+*.egg-info/
+build/
+dist/
+```
+
+Untracked build output can change the version during a build. Verify with
 `git check-ignore -v _version.py` and include `_version.py` in the sdist
 and wheel. For external projects with another layout, pass the actual
 project-relative `version_file` and ignore that path instead.
@@ -117,13 +154,19 @@ assert next_version("v1.2.3", "Fix rounding #bugfix", policy=policy) == "1.2.4"
 
 ### 8. Check Conda if present
 
-Make the same helper available in the recipe's host environment for
+See the [bootstrap recipe](conda-recipe/meta.yaml) for version lookup.
+For consumers add `ionbus-build >=0.0.1.0,<2` to the host environment for
 non-isolated builds. Preserve runtime pins. Feed the selected version to
 recipe rendering and the Python build. For `example-tools`, a recipe can
 read the required value with `{% set version =
 environ["IONBUS_BUILD_VERSION_EXAMPLE_TOOLS"] %}`. The Python build also
 accepts Conda's `PKG_VERSION` when `PKG_NAME` matches. Keep existing release
 automation until the replacement can execute every required step.
+
+Verify the recipe and local inputs are tracked. Production Conda builds
+use a temporary tracked export. Local `--allow-dirty` builds use the
+checkout. With 0.1.0.0 or earlier use a fresh checkout to prevent ignored
+files from entering local-path recipes.
 
 ## Verify a migration
 
@@ -166,8 +209,10 @@ import example_tools
 assert version("example-tools") == example_tools.__version__ == "1.2.3"
 ```
 
-4. Confirm the build did not introduce new tracked changes. In a
-   disposable checkout verify a clean tag, an edit at the tag, and a
+4. In a disposable checkout, run `git status --porcelain --untracked-files=all`
+   after the import check and after each of two builds at a clean tag.
+   Expect no tracked changes or untracked files and the same release version
+   both times. Also verify an edit at the tag and a
    commit after it. For `1.2.3` expect `1.2.3`, `1.2.4.dev0+gHASH.dirty`
    and `1.2.4.dev1+gHASH` respectively. Try `python -m pip install -e .`
    with local edits. A release preview should still reject a dirty tree.
@@ -176,7 +221,7 @@ assert version("example-tools") == example_tools.__version__ == "1.2.3"
 
 ## Preview releases and diagnose failures
 
-Install `ionbus-build[release]` in an active Python 3.11+ environment. Run
+Install `ionbus-build[release]>=0.1.0.0,<2` in an active Python 3.11+ environment. Run
 from the consuming Git root. Start with the applicable offline check.
 
 - First release with no matching tag and a chosen starting version
@@ -225,8 +270,8 @@ ordinary consumers use the public import shown above.
 When migrating a consumer, link its maintainer docs to the
 [shared release guide](https://github.com/ionbus/ionbus_build#build-and-publish).
 Keep only project-specific instructions there. For IonBus Build itself,
-use `python . release all --tag --push --dry-run` to preview the checkout's
-CLI even when the installed version lacks `--push`.
+replace `ionbus-build` with `python .` in the quick start to exercise
+the checkout's CLI.
 
 - `tags.py` owns tag discovery, standard rules and legacy compatibility.
   Preserve the Python 3.9 import boundary and avoid release dependencies.

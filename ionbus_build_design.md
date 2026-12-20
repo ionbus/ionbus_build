@@ -1,25 +1,22 @@
 # IonBus Build design for versioning and releases
 
-Revised 2026-12-20. This is the authoritative design for the planned
-implementation. The [prior review](archive/iurp_feedback.md) is historical.
+This document describes the shared implementation and the remaining
+consumer migrations. See the [release guide](README.md#build-and-publish)
+for commands. The [prior review](archive/iurp_feedback.md) is historical.
 
-`ionbus-build` provides version calculation, tagging rules and one release
+IonBus Build provides version calculation, tagging rules and a release
 command for Windows and Unix. External projects can use it independently.
-Existing IonBus Utils callers keep their imports and CLI commands.
+Consumers keep their package metadata, recipes and integration tests,
+and call the installed CLI directly.
 
-Each consumer keeps its package metadata, Conda recipe where applicable,
-thin wrappers and a small integration test. The shared tool replaces
-duplicated shell logic, fixed environment names, parsing of tagger logs
-and wildcard uploads.
-
-| Distribution | Runtime | Migration concern |
+| Distribution | Runtime | Status |
 | --- | --- | --- |
-| `ionbus-utils` | 3.9+ | Preserve existing Git callers |
-| `ionbus-parquet-cache` | 3.9+ | Remove the fixed environment |
-| `ionbus-fast-persist` | 3.9+ | Restore missing build inputs |
-| `ionbus-flapi` | 3.9+ | Verify six Conda outputs |
-| `ionbus-fintech` | 3.11+ | Port its artifact checks |
-| `ionbus-build` | 3.9+ | Bootstrap from its own checkout |
+| `ionbus-build` | 3.9+ | Published on PyPI and Conda. Version 0.1.0.0 added `--push`. |
+| `ionbus-utils` | 3.9+ | Migrated. Existing Git callers retain the legacy API. |
+| `ionbus-fast-persist` | 3.9+ | Migrated. Runtime dependencies come from `requirements.txt`. |
+| `ionbus-fintech` | 3.11+ | Pending migration of release checks. |
+| `ionbus-parquet-cache` | 3.9+ | Pending removal of the fixed environment. |
+| `ionbus-flapi` | 3.9+ | Pending verification of six Conda outputs. |
 
 All six projects use Python 3.11+ for packaging and release operations.
 
@@ -106,7 +103,18 @@ setup(
 ```
 
 IonBus packages generate `_version.py` beside the root `pyproject.toml`.
-Ignore `/_version.py` in Git and include the generated file in both
+Commit these ignores before the first import or build so generated files
+do not trigger dirty versions between setuptools calls.
+
+```gitignore
+/_version.py
+__pycache__/
+*.egg-info/
+build/
+dist/
+```
+
+Include the generated version file in both
 the wheel and source distribution. External projects can set
 `version_file` to a path relative to their project root and ignore
 that path instead.
@@ -638,6 +646,12 @@ checking which files succeeded before retrying.
 
 ### Artifact handling
 
+Python and production Conda builds each use a fresh `git checkout-index`
+export. Run Conda rendering and building in the same exported tree,
+with `--croot` outside that tree. Recipes using `source.path: ..` see
+only tracked inputs. Local `build-conda --allow-dirty` uses the working
+tree. Recipes using a verified sdist retain that explicit input.
+
 - Initially support pure-Python `py3-none-any` wheels only.
 - For Python builds use `python -m build` with the existing setuptools
   fallback. Select the exact wheel and source archive for the distribution
@@ -684,6 +698,15 @@ The `ionbus` profile selects the `conda-recipe` directory, channels
 [tool.ionbus-build]
 profile = "ionbus"
 
+# Optional overrides for a hypothetical example-tools distribution.
+import_name = "example_tools"
+conda_recipe = "conda-recipe"
+conda_channels = ["ionbus", "conda-forge"]
+anaconda_user = "ionbus"
+conda_outputs = ["example-tools"]
+branch = "main"
+remote = "origin"
+
 # Optional. These values show the standard defaults.
 [tool.ionbus-build.version]
 tag_prefix = ""
@@ -693,7 +716,12 @@ unknown_markers = "raise"
 ignore_issue_references = true
 ```
 
-Map these keys directly to `VersionPolicy` fields. Accept the enum values
+`branch` and `remote` default to `main` and `origin`. `conda_outputs`
+defaults to the distribution name alone. List every package produced
+by a multi-output recipe. `import_name` identifies the Python package
+for wheel verification.
+
+Map the version table keys directly to `VersionPolicy` fields. Accept the enum values
 from section 3 and reject unknown keys or invalid values. Setting only
 `rules = "legacy"` changes the calculation rules. The full legacy preset
 also changes marker matching and issue handling. Both the CLI and
@@ -711,10 +739,8 @@ Build and release `ionbus-build` from its own checkout without a dependency
 on an installed copy of itself. Print the resolved implementation path.
 Test this with an older version installed and with none installed.
 
-Use the first published version that supplies the required APIs as the
-lower bound. The examples assume `0.0.1.0`, the default increment after
-the `0.0.0.0` baseline. Adjust the minimum if the first usable release
-differs. Do not require a 1.0 release to migrate consumers.
+The build API requires `ionbus-build>=0.0.1.0,<2`. For release environments
+using `--push` install `ionbus-build[release]>=0.1.0.0,<2`.
 
 Installing `ionbus-utils` must automatically install the base
 `ionbus-build>=0.0.1.0,<2` package. Declare it in Python runtime requirements
@@ -797,6 +823,12 @@ saved Conda artifact after temporary build cleanup.
 
 ### Regression cases for release safety
 
+- Build a clean tagged project twice. Both builds must have the tagged
+  version and leave no tracked changes or untracked files in Git status.
+- Place ignored files beside tracked inputs. Check both Conda render and
+  build use only exported sources for releases and see local edits with
+  `--allow-dirty`.
+
 - Verify all aliases, parenthesized and bare PR numbers, unknown
   hashtags, and warnings on unmarked merge commits.
 - Check that equivalent versions on other branches fail even with
@@ -814,27 +846,19 @@ saved Conda artifact after temporary build cleanup.
   after any Conda failure, no automatic deletion, and full preflight
   of Flapi's six outputs before any upload.
 
-## 8. Migration order
+## 8. Migration status
 
-1. Write characterization tests against the existing IonBus Utils Git
-   API first. Record the conflicting-marker correction separately.
-2. Create IonBus Build with versioning, tags, the IonBus profile and
-   release tooling ported from fintech's helper and shell scripts.
-3. Publish the first tested release from the checkout to PyPI and the
-   `ionbus` Conda channel. Versions below 1 are supported.
-4. Install each published distribution and verify it outside the checkout.
-5. Migrate IonBus Utils to the shared build and release tools. Add the
-   runtime dependency and compatibility wrappers, rerun the legacy tests,
-   verify both installation paths and release IonBus Utils.
-6. Migrate fintech. Retain integration coverage and remove the local
-   release helper and duplicated tests once shared coverage passes.
-7. Migrate fast persist. Include the missing requirements file, remove
-   setup debugging and replace `setuptools-git-versioning`.
-8. Migrate parquet cache. Remove the hard-coded environment, scraped tag
+Completed work includes the legacy Git characterization tests, the shared
+CLI, bootstrap publication to PyPI and Conda, installation checks, and
+migration of Utils and Fast Persist. The remaining integrations are:
+
+1. Migrate fintech. Keep integration coverage and retire the local
+   release helper once shared checks pass.
+2. Migrate parquet cache. Remove the fixed environment, scraped tag
    output and wildcard uploads.
-9. Migrate Flapi. Preserve its source archive input and multi-output
-   checks, remove the fixed environment and replace the `0.0.0` import
-   fallback with `"unknown"`.
+3. Migrate Flapi. Preserve its source archive input and multi-output
+   checks, remove the fixed environment and use `"unknown"` when an
+   unbuilt checkout has no generated version.
 
 ## Publication metadata
 

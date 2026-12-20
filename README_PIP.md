@@ -12,7 +12,7 @@ any fixed `version` when you make it dynamic.
 
 ```toml
 [build-system]
-requires = ["setuptools>=71", "wheel", "ionbus-build"]
+requires = ["setuptools>=71", "wheel", "ionbus-build>=0.0.1.0,<2"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -23,7 +23,16 @@ dynamic = ["version"]
 IonBus repositories double as importable Git submodules. Their root
 contains `__init__.py` and the package modules. In `setup.py`, map the
 import name to that root and use the default `_version.py` location.
-Add `/_version.py` to `.gitignore`.
+Commit these entries in `.gitignore` before the first import or build.
+Untracked build files can otherwise cause a dirty development version.
+
+```gitignore
+/_version.py
+__pycache__/
+*.egg-info/
+build/
+dist/
+```
 
 ```python
 from setuptools import setup
@@ -59,7 +68,8 @@ from ionbus_build.tags import next_version
 assert next_version("1.2.3.4", "Fix rounding #bugfix") == "1.2.3.5"
 ```
 
-For release automation on Python 3.11+, install `ionbus-build[release]`.
+For release automation on Python 3.11+, install
+`ionbus-build[release]>=0.1.0.0,<2`. Version 0.1.0.0 added `--push`.
 Run `ionbus-build release build --tag --dry-run` to preview a release.
 Omit `--dry-run` to create the local tag and build packages. The separate
 `send` command publishes verified files. Add `--push` to `send` or `all`

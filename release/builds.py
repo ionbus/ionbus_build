@@ -70,21 +70,25 @@ def _environment(config: Config, version: str) -> dict[str, str]:
     return env
 
 
+def _export_sources(config: Config, temp: Path) -> Path:
+    """Keep ignored and untracked checkout files out of release builds."""
+    work = temp / "source"
+    work.mkdir()
+    _git(
+        config.root,
+        "checkout-index",
+        "--all",
+        f"--prefix={work.as_posix()}/",
+    )
+    return work
+
+
 def build_python(
     config: Config, version: str, *, frontend: bool
 ) -> tuple[Path, Path]:
     env = _environment(config, version)
     with TemporaryDirectory(prefix="ib-python-") as temp:
-        # Export only tracked sources. Stale build/, egg-info and dist/
-        # directories in a checkout must never supply release files.
-        work = Path(temp).resolve() / "source"
-        work.mkdir()
-        _git(
-            config.root,
-            "checkout-index",
-            "--all",
-            f"--prefix={work.as_posix()}/",
-        )
+        work = _export_sources(config, Path(temp).resolve())
         if frontend:
             command = [sys.executable, "-m", "build", "--no-isolation"]
         else:
@@ -98,21 +102,24 @@ def build_python(
 
 def build_conda(config: Config, version: str, *, local: bool) -> list[Path]:
     env = _environment(config, version)
-    recipe = config.root / config.recipe
-    if "CONDA_SOURCE_SDIST_URL" in (recipe / "meta.yaml").read_text(
-        encoding="utf-8"
-    ):
-        _, source = verify_python(config, version, config.root / "dist")
-        env["CONDA_SOURCE_SDIST_URL"] = source.as_uri()
-
     destination = config.root / "dist" / ("conda-local" if local else "conda")
     override = os.environ.get("IONBUS_BUILD_TMPDIR")
     with TemporaryDirectory(prefix="ib-", dir=override) as temp:
-        root = Path(temp).resolve()
-        if root.is_relative_to(config.root):
+        stage = Path(temp).resolve()
+        if stage.is_relative_to(config.root):
             raise IonBusBuildError(
                 "Choose IONBUS_BUILD_TMPDIR outside the checkout"
             )
+        # Recipes using source.path = .. package the recipe's parent.
+        # Render and build from the same export, separate from --croot.
+        work = config.root if local else _export_sources(config, stage)
+        recipe = work / config.recipe
+        meta = (recipe / "meta.yaml").read_text(encoding="utf-8")
+        if "CONDA_SOURCE_SDIST_URL" in meta:
+            _, source = verify_python(config, version, config.root / "dist")
+            env["CONDA_SOURCE_SDIST_URL"] = source.as_uri()
+
+        root = stage / "croot"
         command = [
             "conda-build",
             str(recipe),
@@ -122,7 +129,7 @@ def build_conda(config: Config, version: str, *, local: bool) -> list[Path]:
         ]
         for channel in config.channels:
             command.extend(["-c", channel])
-        output = _run([*command, "--output"], config.root, env)
+        output = _run([*command, "--output"], work, env)
         planned = [
             Path(line.strip()).resolve()
             for line in output.splitlines()
@@ -135,7 +142,7 @@ def build_conda(config: Config, version: str, *, local: bool) -> list[Path]:
             or any(p.parent.parent != root for p in planned)
         ):
             raise ArtifactError("Unexpected Conda output paths or count")
-        _run(command, config.root, env)
+        _run(command, work, env)
         files = verify_conda(root, config, version)
         if set(planned) != set(files):
             raise ArtifactError("Conda outputs differ from rendered paths")

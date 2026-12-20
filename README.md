@@ -5,16 +5,48 @@ setuptools. It gives your wheel, source distribution and installed package
 the same version without requiring you to edit a version string before
 each release. You can use it in any project, including non-IonBus packages.
 
-Suppose you tag a clean commit `1.2.3`. Running `python -m build` produces
-version `1.2.3`. One commit later, the same command produces a development
-version such as `1.2.4.dev1+gabc123`. A wheel built from the source archive
-keeps that version even when Git is unavailable.
+On a clean commit tagged `1.2.3`, `python -m build` produces version
+`1.2.3`. One commit later it produces a development version such as
+`1.2.4.dev1+gabc123`. Both the wheel and source archive use that version.
 
-Use `python -m build` for everyday builds. For releases, the optional
-`ionbus-build release` command can create an annotated local Git tag,
-build Python and Conda packages, verify the artifacts and publish them.
-**Use `--dry-run` to preview changes.** Git tags stay local unless you
-request `--push`.
+## Quick start
+
+Already using IonBus Build? Run the installed `ionbus-build` command
+from the root of the package you want to release. For a new project,
+[start with the setuptools setup](#add-it-to-a-setuptools-project).
+
+**1. Set up once.** Activate a Python 3.11+ environment with your project's
+build dependencies. If the release tools are missing, install them with
+
+```bash
+python -m pip install "ionbus-build[release]>=0.1.0.0,<2"
+```
+
+For Conda releases, also install `conda-build` and `anaconda-client`.
+See [Build and publish](#build-and-publish) for credentials.
+
+**2. Preview the release.** Start on a clean `main` with the release
+commit already pushed. The CLI calculates the next version from the
+previous tag and the latest commit subject, such as `Improve caching #minor`.
+
+```bash
+ionbus-build release all --tag --push --dry-run
+```
+
+Check the proposed version, files and destinations. The preview leaves
+Git and the package registries unchanged.
+
+**3. Publish when ready.** This creates a local tag, builds and verifies
+the packages, publishes to Conda when configured and then to PyPI, and
+pushes only the release tag after all requested uploads succeed.
+
+```bash
+ionbus-build release all --tag --push
+```
+
+If the current commit already has its release tag, omit `--tag` in both
+commands. For a local wheel and source archive only, run `python -m build`.
+See [other release modes](#preview-a-release) or run `ionbus-build release --help`.
 
 This guide covers integration and release planning.
 [README_PIP.md](README_PIP.md) supplies the shorter PyPI project
@@ -26,6 +58,7 @@ and verification checklist.
 Use Python 3.11 or later for builds and release previews. A project that
 only uses the helper at build time can still ship wheels for older Python
 versions. The standalone tag API supports Python 3.9 and later.
+On Python 3.9 and 3.10 the CLI reports the 3.11 minimum and exits.
 
 IonBus packages support two ways to use the same code. You can install
 a wheel or check out the repository as a Git submodule and import it
@@ -55,7 +88,7 @@ any fixed `[project].version` or competing version provider.
 
 ```toml
 [build-system]
-requires = ["setuptools>=71", "wheel", "ionbus-build"]
+requires = ["setuptools>=71", "wheel", "ionbus-build>=0.0.1.0,<2"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -100,8 +133,21 @@ The mapping tells setuptools to package the repository root as
 
 On a clean checkout tagged `1.2.3`, `get_version()` returns `"1.2.3"`
 to setuptools and writes `__version__ = "1.2.3"` to `_version.py` at
-the repository root. Add `/_version.py` to `.gitignore` and include
-`_version.py` and `README_PIP.md` in `MANIFEST.in`.
+the repository root. Include `_version.py` and `README_PIP.md` in
+`MANIFEST.in`. Before the first import or build, add these entries to
+the root `.gitignore` and commit them with the setup files.
+
+```gitignore
+/_version.py
+__pycache__/
+*.egg-info/
+build/
+dist/
+```
+
+Git counts untracked files as local changes. Setuptools can create
+`*.egg-info/` between version checks during a single build. Ignoring
+generated files keeps the clean tag version stable on repeated builds.
 
 A fresh submodule has no generated version file. In `__init__.py`,
 handle that specific case without running Git or importing build tools.
@@ -138,7 +184,10 @@ IONBUS_BUILD_VERSION_EXAMPLE_TOOLS=0.1.0.dev0+g0000000 python -m build
 ```
 
 Look in `dist/` for a wheel and a source archive with the same version.
-Install the wheel in a fresh environment and check its metadata.
+On a clean tag, run the build twice. After each build, check
+`git status --porcelain --untracked-files=all`. Expect identical versions and
+no status output. Install the wheel in a fresh environment and check its
+metadata.
 
 ```bash
 python -m pip install dist/example_tools-*.whl
@@ -238,7 +287,7 @@ Install the optional tools in the active environment, then choose the
 command that matches the state of your project.
 
 ```bash
-python -m pip install "ionbus-build[release]"
+python -m pip install "ionbus-build[release]>=0.1.0.0,<2"
 ```
 
 | Goal | Command from the consuming repository root |
@@ -262,28 +311,19 @@ verification. A blocked check returns a nonzero status.
 
 ## Build and publish
 
-Projects using the shared CLI can link directly to this section from
-their release guides. Keep project-specific prerequisites in each repository.
+Follow the [Quick start](#quick-start) to preview and publish a release.
+Push the release commit first. `--tag` creates an annotated local tag.
+`--push` sends only that tag to the configured remote after every requested
+upload succeeds. It never updates a branch.
 
-IonBus Build 0.0.1.0 requires a manual Git push. With the new `--push`
-option, you can create a tag, build, publish and push the tag in one run.
-To check the planned release,
-preview the command first and then omit `--dry-run` to execute it.
-
-```bash
-ionbus-build release all --tag --push --dry-run
-ionbus-build release all --tag --push
-```
-
-`--tag` creates the local tag. `--push` sends only the release tag to the
-configured remote after every requested upload succeeds. It never
-updates a branch. Push your release commit before publishing.
+`--push` requires IonBus Build 0.1.0.0 or later. Without it, the CLI
+prints a manual Git command after publication.
 
 If HEAD already has the release tag, omit `--tag`. Use `all --push` to
 build and publish or `send --push` to publish existing artifacts.
-Single-destination modes
-`send-pip` and `send-conda` also accept `--push`. Use it on the last
-step if publishing separately. Build-only modes reject `--push`.
+Single-destination modes `send-pip` and `send-conda` also accept `--push`.
+Use it on the last step if publishing separately. Build-only modes
+reject `--push`.
 
 If an upload fails, the CLI skips the push. If publication succeeds but
 the push fails, check the remote and retry only the printed Git command.
@@ -303,14 +343,15 @@ ionbus-build release send
   after a failed build. A newly created tag stays local until you push it.
 - **Send** publishes the saved artifacts for the current tag. Check the
   exact version before running it. **All** builds and publishes in one run.
-  Without `--push`, run the printed Git command yourself after publication.
 - **Python** builds use a temporary export of tracked files and
   `python -m build --no-isolation`. Install your project's build
   requirements in the active environment. If the build frontend is
   absent, a setuptools project can fall back to `setup.py`. The wheel
   must contain the generated `_version.py`. Configure `import_name` if
   the module name differs from the normalized distribution name.
-- **Conda** builds require `conda-build`. Set `IONBUS_BUILD_TMPDIR` to
+- **Conda** builds require `conda-build`. See the
+  [working recipe](conda-recipe/meta.yaml) for version lookup. In a consuming
+  package, also add `ionbus-build >=0.0.1.0,<2` to `host`. Set `IONBUS_BUILD_TMPDIR` to
   an existing directory outside the checkout for a shorter temporary
   path. The tool checks the rendered outputs, disables automatic uploads
   and saves verified files under `dist/conda/<subdir>/`. Recipes using
@@ -331,6 +372,26 @@ in `[tool.ionbus-build]` to change them. The `ionbus` profile defaults to
 `conda_recipe = "conda-recipe"`, `conda_channels = ["ionbus", "conda-forge"]`
 and `anaconda_user = "ionbus"`. List multi-output names in `conda_outputs`.
 The default profile uses `conda-forge` and has no upload account.
+
+### Conda source files
+
+For example, a project named `example-tools` can read the version that
+the CLI supplies during both rendering and building.
+
+```jinja
+{% set version = environ["IONBUS_BUILD_VERSION_EXAMPLE_TOOLS"] %}
+package:
+  name: example-tools
+  version: "{{ version }}"
+source:
+  path: ..
+```
+
+Production builds render and build the recipe from a temporary copy of
+Git-tracked files. Commit the recipe and all local build inputs. The
+`build-conda --allow-dirty` mode uses the working directory for local tests.
+With IonBus Build 0.1.0.0 or earlier, run Conda releases in a fresh checkout
+because ignored files can enter recipes that use `path: ..`.
 
 ## Release safeguards
 
@@ -357,16 +418,13 @@ wrappers run `python . release` with the supplied arguments. Bash also
 supports the optional `ENV_NAME` override via the local environment runner.
 Use the default `ionbus_build` checkout name for Pyright and ty.
 
-To preview publication and the tag push with the checkout's CLI, run
-`./release.sh all --tag --push --dry-run` on macOS or Linux, or
-`release.bat all --tag --push --dry-run` on Windows. This works even
-when the installed CLI predates `--push`. Remove `--dry-run` only when
-ready to publish.
+For the [Quick start](#quick-start) commands, replace `ionbus-build`
+with `python .` to run this checkout instead of an installed release.
 
 See the [agent guide](https://github.com/ionbus/ionbus_build/blob/main/README_AI.md)
 for migration and verification steps and the
 [design](https://github.com/ionbus/ionbus_build/blob/main/ionbus_build_design.md)
-for planned features.
+for implementation details and migration status.
 
 ## License
 

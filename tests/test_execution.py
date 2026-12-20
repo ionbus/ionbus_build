@@ -145,16 +145,27 @@ def test_mismatched_wheel_or_sdist(project: Path, key: str) -> None:
         )
 
 
+@pytest.mark.parametrize("local", [False, True])
 def test_conda_build_stages_verified_outputs(
-    project: Path, monkeypatch: pytest.MonkeyPatch
+    project: Path, monkeypatch: pytest.MonkeyPatch, local: bool
 ) -> None:
     recipe(project, ["base", "extra"])
     python_files(project)
     cfg = load_config(project)
     roots = []
+    # A recipe with source.path = .. would see this ignored file.
+    stale = Path("dist/stale.py")
+    (project / stale).write_text("old build")
+    if local:
+        (project / "local.py").write_text("unfinished change")
 
     def fake(command: list[str], cwd: Path, env: dict[str, str]) -> str:
-        assert cwd == project
+        assert (cwd == project) is local
+        assert Path(command[1]) == cwd / cfg.recipe
+        assert (cwd / cfg.recipe / "meta.yaml").is_file()
+        assert (cwd / "pyproject.toml").is_file()
+        assert (cwd / stale).exists() is local
+        assert (cwd / "local.py").exists() is local
         assert env["IONBUS_BUILD_VERSION_SAMPLE_DIST"] == "1.0.1"
         assert env["CONDA_SOURCE_SDIST_URL"].endswith(
             "/dist/sample_dist-1.0.1.tar.gz"
@@ -173,10 +184,11 @@ def test_conda_build_stages_verified_outputs(
         return ""
 
     monkeypatch.setattr(builds, "_run", fake)
-    files = builds.build_conda(cfg, "1.0.1", local=False)
+    files = builds.build_conda(cfg, "1.0.1", local=local)
     assert len(roots) == 2 and roots[0] == roots[1] and not roots[0].exists()
+    destination = "conda-local" if local else "conda"
     assert files == artifacts.verify_conda(
-        project / "dist/conda", cfg, "1.0.1"
+        project / "dist" / destination, cfg, "1.0.1"
     )
 
 

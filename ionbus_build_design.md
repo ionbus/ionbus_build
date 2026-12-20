@@ -40,6 +40,11 @@ ionbus_build/
         conda.py
 ```
 
+Every IonBus package uses its repository root as the import package so
+it can be used directly as a Git submodule as well as installed from a
+distribution. Keep the root `__init__.py` and map the package name to
+`"."` in setuptools. Do not add a `src/` layer to IonBus packages.
+
 ### Runtime compatibility and build requirements
 
 Preserve Python 3.9 as the runtime minimum for `ionbus-utils`,
@@ -90,15 +95,19 @@ In `setup.py`, pass the version to the existing package configuration.
 from setuptools import setup
 from ionbus_build.version import get_version
 
-setup(version=get_version(version_file="_version.py"))
+setup(
+    script_name="setup.py",
+    version=get_version(),
+    packages=["example_tools"],
+    package_dir={"example_tools": "."},
+)
 ```
 
-The project root is the directory containing the project's
-`pyproject.toml`. Resolve `version_file` relative to that root, including
-paths such as `src/example_package/_version.py`. Include the generated
-file in both the wheel and source distribution. Add its actual path to
-the consuming project's `.gitignore` so subsequent builds stay clean.
-For example, `/_version.py` does not cover `/src/example_package/_version.py`.
+IonBus packages generate `_version.py` beside the root `pyproject.toml`.
+Ignore `/_version.py` in Git and include the generated file in both
+the wheel and source distribution. External projects can set
+`version_file` to a path relative to their project root and ignore
+that path instead.
 Use `tomllib` to read
 `[project].name` and the version settings in section 5. Python 3.11+
 builds need no duplicate prefix or distribution name in `setup.py`.

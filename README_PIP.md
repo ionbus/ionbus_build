@@ -20,14 +20,21 @@ name = "example-tools"
 dynamic = ["version"]
 ```
 
-In `setup.py`, supply the version to setuptools. Adjust the path to your
-package directory and add that generated file to `.gitignore`.
+IonBus repositories double as importable Git submodules. Their root
+contains `__init__.py` and the package modules. In `setup.py`, map the
+import name to that root and use the default `_version.py` location.
+Add `/_version.py` to `.gitignore`.
 
 ```python
 from setuptools import setup
 from ionbus_build.version import get_version
 
-setup(version=get_version(version_file="src/example_tools/_version.py"))
+setup(
+    script_name="setup.py",
+    version=get_version(),
+    packages=["example_tools"],
+    package_dir={"example_tools": "."},
+)
 ```
 
 Run `python -m build` from the repository root with the `build` frontend
@@ -35,9 +42,11 @@ installed. A clean checkout tagged `1.2.3` builds as `1.2.3`. One commit
 later the build gets a version such as `1.2.4.dev1+gabc123`. Local edits
 add `.dirty` to development versions.
 
-Your package can expose the built version with
-`from ._version import __version__` in `__init__.py`. Packages using
-IonBus Build only during the build have no runtime dependency on it.
+An unbuilt submodule must import without `_version.py`. The
+[setup guide](https://github.com/ionbus/ionbus_build/blob/main/README.md)
+shows how to expose `__version__` with an `"unknown"` fallback.
+Other projects can keep their package layout and pass a relative
+`version_file` path to `get_version()`.
 
 ## Calculate the next tag
 

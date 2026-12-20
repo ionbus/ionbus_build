@@ -5,6 +5,15 @@ the helper itself. The [README](README.md) contains a complete setuptools
 example. The [design](ionbus_build_design.md) also describes future
 features. Check current behavior against the code before acting.
 
+## IonBus layout rule
+
+Every IonBus repository must work as an unbuilt Git submodule and as an
+installed package. The repository root **is** the import package. Keep
+`__init__.py`, modules, `setup.py` and `pyproject.toml` at that root.
+Do not introduce `src/` or a second directory named after the package.
+Keep subpackages under the root. Preserve the existing layout in
+non-IonBus projects.
+
 ## Choose the task
 
 | Request | Use | Effect |
@@ -52,28 +61,25 @@ existing README convention unless a change is requested.
 
 ### 4. Wire the existing setup call
 
-Import `get_version` from `ionbus_build.version`. Pass
-`version=get_version(version_file=...)` to the existing `setup()`. Keep
-package discovery, data and entry points. Run from the project root or pass
-`project_root` explicitly. Use a relative path within that root. The package
-directory must exist.
+For IonBus consumers, import `get_version` from `ionbus_build.version`
+in `setup.py` and pass `version=get_version()`. Keep the mapping from
+the import name to the repository root. For `example-tools` that means
+`packages=["example_tools"]` and `package_dir={"example_tools": "."}`.
+Keep all existing subpackages, data and entry points. Set
+`script_name="setup.py"` so setuptools excludes the build script.
+IonBus Build itself uses the bootstrap described below.
 
 ### 5. Keep generated files out of Git and in distributions
 
-Select the row matching the package. Add the exact ignore rule and check it
-with `git check-ignore -v PATH`. If the file is already tracked, report it
-before removing it from the index. Check both archives after building.
-
-| Layout | `version_file` | Root `.gitignore` rule |
-| --- | --- | --- |
-| Root is the package | `"_version.py"` (default) | `/_version.py` |
-| Package subdirectory | `"example_tools/_version.py"` | `/example_tools/_version.py` |
-| Source tree | `"src/example_tools/_version.py"` | `/src/example_tools/_version.py` |
+Use `/_version.py` in the root `.gitignore`. Verify it with
+`git check-ignore -v _version.py` and include `_version.py` in the sdist
+and wheel. For external projects with another layout, pass the actual
+project-relative `version_file` and ignore that path instead.
 
 ### 6. Keep source imports usable
 
-If the package exposes `__version__` and must also work as an unbuilt
-checkout or Git submodule, use this pattern in the package's `__init__.py`.
+For IonBus packages exposing `__version__`, use this pattern in the
+repository's root `__init__.py`.
 It only handles the missing generated module. Do not run Git or write files
 on package import.
 
@@ -123,6 +129,21 @@ automation until the replacement can execute every required step.
 
 Use a disposable checkout or a temporary copy for tests that create Git
 history or artifacts. Never create test tags in the user's repository.
+
+Before building, test an unbuilt submodule with its runtime dependencies
+available. Run from its parent directory in a fresh interpreter. Verify
+the import path so an installed wheel cannot mask a broken submodule.
+
+```python
+from pathlib import Path
+import example_tools
+
+assert Path(example_tools.__file__).resolve() == Path(
+    "example_tools/__init__.py"
+).resolve()
+assert example_tools.__version__ == "unknown"
+assert not Path("example_tools/_version.py").exists()
+```
 
 1. Run the project tests. Build with `python -m build`. If the helper
    is only available locally, first install its wheel and the consumer's

@@ -26,9 +26,25 @@ Use Python 3.11 or later for builds and release previews. A project that
 only uses the helper at build time can still ship wheels for older Python
 versions. The standalone tag API supports Python 3.9 and later.
 
-The example uses a distribution named `example-tools` with Python code in
-`src/example_tools/`. Start with an existing package directory containing
-`__init__.py` and a project-level `README.md`. Run commands from the project root.
+IonBus packages support two ways to use the same code. You can install
+a wheel or check out the repository as a Git submodule and import it
+directly. The repository root is the Python package, with no `src/`
+directory. For the distribution `example-tools` the layout looks like this.
+
+```text
+parent_project/
+    example_tools/       # Git submodule and package root
+        __init__.py
+        helpers.py
+        pyproject.toml
+        setup.py
+        README.md
+        README_PIP.md
+```
+
+With `parent_project` on Python's import path and runtime dependencies
+installed, `import example_tools` works before any build. Run the build
+commands below from `example_tools/`.
 
 ### 1. Declare the build dependency
 
@@ -43,13 +59,12 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "example-tools"
-readme = "README.md"
+readme = "README_PIP.md"
 dynamic = ["version"]
 ```
 
-The example uses the repository README for PyPI. To publish a shorter
-description, set `readme = "README_PIP.md"` under `[project]` and include
-that file in the source distribution. IonBus Build uses this convention.
+Include `README_PIP.md` in the source distribution so a wheel built
+from that archive retains the PyPI description.
 
 The build frontend installs `ionbus-build` in the isolated build
 environment. Your users do not need it at runtime unless
@@ -70,29 +85,39 @@ existing arguments such as `packages` and `package_dir`.
 from setuptools import setup
 from ionbus_build.version import get_version
 
-setup(version=get_version(version_file="src/example_tools/_version.py"))
+setup(
+    script_name="setup.py",
+    version=get_version(),
+    packages=["example_tools"],
+    package_dir={"example_tools": "."},
+)
 ```
 
-On a clean checkout tagged `1.2.3`, `get_version()` returns the string
-`"1.2.3"` to setuptools and writes this line to
-`src/example_tools/_version.py`.
+The mapping tells setuptools to package the repository root as
+`example_tools`. Keep any additional subpackages in `packages`.
+`script_name` keeps `setup.py` out of the installed modules.
+
+On a clean checkout tagged `1.2.3`, `get_version()` returns `"1.2.3"`
+to setuptools and writes `__version__ = "1.2.3"` to `_version.py` at
+the repository root. Add `/_version.py` to `.gitignore` and include
+`_version.py` and `README_PIP.md` in `MANIFEST.in`.
+
+A fresh submodule has no generated version file. In `__init__.py`,
+handle that specific case without running Git or importing build tools.
 
 ```python
-__version__ = "1.2.3"
+from importlib import import_module
+
+try:
+    __version__ = import_module("._version", __name__).__version__
+except ModuleNotFoundError as exc:
+    if exc.name != f"{__name__}._version":
+        raise
+    __version__ = "unknown"
 ```
 
-Setuptools records the returned string in the distribution metadata.
-The generated file lets your package expose the same value at runtime
-without invoking Git. If the repository root is the package directory,
-use `get_version()` with its default path, `_version.py`.
-
-- Add `/src/example_tools/_version.py` to `.gitignore` so a build does
-  not make the next build look dirty. For the flat layout use `/_version.py`.
-- Include the generated file in the wheel and source distribution.
-  If you maintain a `MANIFEST.in`, add `include src/example_tools/_version.py`.
-- To expose `example_tools.__version__`, import it from `._version` in
-  `__init__.py`. If you also import from an unbuilt checkout, handle the
-  missing file as shown in the [agent guide](https://github.com/ionbus/ionbus_build/blob/main/README_AI.md).
+Projects outside IonBus can keep their existing package layout and pass
+a project-relative `version_file` to `get_version()`.
 
 ### 3. Build and verify
 

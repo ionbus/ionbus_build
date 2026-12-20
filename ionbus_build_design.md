@@ -71,9 +71,23 @@ on 3.11+ still supplies the backport on older runtimes. Check the
 resulting package dependencies and test the same artifact on both
 runtime versions.
 
-The release extra adds `build`, `twine`, `packaging`, `keyring` and
-`conda-package-streaming`. Install
-`conda-build` and `anaconda-client` through Conda or Pixi.
+The Conda recipe publishes two outputs. `ionbus-build` contains the
+Python library and CLI entry point with only Python as a runtime dependency.
+`ionbus-build-release` is a Python 3.11+ metapackage pinned to the exact
+base build. It adds Git, Python packaging and upload tools, Conda Build
+and Anaconda Client. Verify both outputs and publish the base first.
+
+The pip `release` extra supplies `build`, `twine`, `packaging`, `keyring`
+and `conda-package-streaming`. It supports Python builds and PyPI uploads.
+The streaming library reads package metadata for verification. Conda
+builds invoke `conda-build` and Anaconda.org uploads invoke `anaconda`
+from `anaconda-client`. Both executables must be on the release environment's
+search path for a combined release. The extra installs neither.
+
+Pip cannot install from Conda channels. The [conda-build PyPI release](https://pypi.org/project/conda-build/)
+was withdrawn. [Anaconda Client](https://pypi.org/project/anaconda-client/)
+is available separately on PyPI. Recommend `ionbus-build-release` through
+Conda or Pixi for a single installation that covers both destinations.
 
 ## 2. Build-time versioning
 
@@ -740,8 +754,9 @@ on an installed copy of itself. Print the resolved implementation path.
 Test this with an older version installed and with none installed.
 
 Prefer Conda packages from `ionbus` and `conda-forge`, including in Pixi
-environments. Keep the release dependency list in the
-[Quick start](README.md#quick-start). Omit version ranges from installation
+environments. Keep the release dependencies in the
+[Conda recipe](conda-recipe/meta.yaml) and recommend `ionbus-build-release`
+in the [Quick start](README.md#quick-start). Omit version ranges from installation
 commands. Declare `ionbus-build>=0.0.1.0,<2` in consumer build metadata.
 The `--push` flag requires version 0.1.0.0 or later. The pip alternative
 uses the `release` extra.
@@ -756,8 +771,8 @@ and the Conda recipe's `run` requirements. Build requirements and Conda
 - Keep fintech's direct runtime requirement of `ionbus-utils>=1.4.0.0`.
   Packages that only use IonBus Build during builds need it in
   `[build-system].requires` and Conda `host` only.
-- Reserve `ionbus-build[release]` for release environments running Python
-  3.11+. Install Conda tooling separately through Conda or Pixi.
+- Reserve `ionbus-build-release` and the pip extra `ionbus-build[release]`
+  for release environments running Python 3.11+.
   Ordinary Git API users should never need Twine or the release extra.
 
 Use the published package in every consuming repository. Document the

@@ -7,13 +7,23 @@ and implementation details. Check current behavior against the code before actin
 
 ## Quick start for an existing package
 
-Prefer Conda packages from `ionbus` and `conda-forge`. Use unpinned
-package names in installation commands. Keep compatibility bounds in
-project metadata and Conda recipes. Follow the
-[Quick start](README.md#quick-start) for the full release environment.
-Use `pixi add` in Pixi-managed projects. Offer pip as an alternative
-when appropriate. The Conda package includes the CLI and tag API.
-Install release tools separately. The `--push` option requires 0.1.0.0+.
+For maintainers, prefer `conda install -c ionbus -c conda-forge ionbus-build-release`
+or `pixi add ionbus-build-release` with those channels configured.
+This installs both release toolchains. Keep `ionbus-build` as the lightweight
+dependency for consumer builds and the Utils runtime. Use unpinned names
+in install commands and keep compatibility bounds in project metadata.
+For a pip-managed PyPI release, use `python -m pip install "ionbus-build[release]"`.
+Check Git and the project's build requirements separately. The extra
+includes archive verification, but omits `conda-build` and `anaconda-client`.
+Only the latter is available as a current PyPI package. For Conda work,
+check for `conda-build` before building and `anaconda` before uploading.
+See [alternative setup](README.md#alternative-setup) for installation details.
+
+If a recipe exists, `all` includes Conda. For a requested PyPI-only
+release, use `build-pip` and `send-pip`. If Conda tools are missing for
+a combined release, report the missing prerequisites and preserve the
+requested destinations.
+
 Use the installed `ionbus-build` command from the consuming repository
 root in a Python 3.11+ release environment. Check `ionbus-build release --help`,
 the working tree, branch, current tag and latest commit subject. For a

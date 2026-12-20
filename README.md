@@ -15,22 +15,26 @@ Already using IonBus Build? Run the installed `ionbus-build` command
 from the root of the package you want to release. For a new project,
 [start with the setuptools setup](#add-it-to-a-setuptools-project).
 
-**1. Set up once.** We recommend Conda. In an active Python 3.11+
-environment, install IonBus Build and the tools for publishing to both
-Conda and PyPI. Skip this step if they are already installed.
+**1. Set up once.** In a Python 3.11+ environment, install the Conda
+release package. It includes `ionbus-build`, Git, and the tools to build,
+verify and publish packages to Conda and PyPI.
 
 ```bash
-conda install -c ionbus -c conda-forge ionbus-build python-build setuptools wheel twine packaging keyring conda-package-streaming conda-build anaconda-client
+conda install -c ionbus -c conda-forge ionbus-build-release
 ```
 
-In a Pixi project with the `ionbus` and `conda-forge` channels configured,
-use `pixi add` with the same package list. Install any additional build
-dependencies declared by your project.
+With the `ionbus` and `conda-forge` channels configured in Pixi, run
+`pixi add ionbus-build-release`. Install any additional build dependencies
+specific to your project and set up [publishing credentials](#build-and-publish).
 
-For the standalone tag API alone, use `conda install -c ionbus -c conda-forge ionbus-build`.
-For a pip-managed release environment, see [alternative setup](#alternative-setup).
+| What you need | Package to install |
+| --- | --- |
+| Build and publish to both Conda and PyPI (recommended) | `ionbus-build-release` via Conda or Pixi |
+| Build wheels and source archives and publish to PyPI | [`ionbus-build[release]` via pip](#alternative-setup) |
+| Use the version and tag APIs, including through IonBus Utils | `ionbus-build` via Conda or pip |
 
-See [Build and publish](#build-and-publish) for credentials.
+All three provide the `ionbus-build` command. Only the Conda release
+package installs both sets of publishing tools.
 
 **2. Preview the release.** Start on a clean `main` with the release
 commit already pushed. The CLI calculates the next version from the
@@ -62,10 +66,29 @@ and verification checklist.
 
 ### Alternative setup
 
-If you manage your environment with pip, install the Python release tools
-with `python -m pip install "ionbus-build[release]"`.
-For Conda releases you also need `conda-build` and `anaconda-client`
-from conda-forge.
+For Python and PyPI releases in a pip-managed environment, install Git
+and your project's build requirements, then run
+
+```bash
+python -m pip install "ionbus-build[release]"
+```
+
+This extra installs `build`, `twine`, `packaging`, `keyring` and
+`conda-package-streaming`. The last library reads Conda archives for
+verification. Building and uploading Conda packages require separate tools.
+
+| Task | Tool | How to get it |
+| --- | --- | --- |
+| Build Conda packages | `conda-build` | Use [Conda or Pixi](#quick-start). The [PyPI release](https://pypi.org/project/conda-build/) was withdrawn. |
+| Upload to Anaconda.org | `anaconda-client` | Included in the Conda release package and [available separately on PyPI](https://pypi.org/project/anaconda-client/). |
+
+Pip cannot resolve packages from Conda channels. If you already installed
+the pip extra in a Conda environment, you can add both tools with
+`conda install -c conda-forge conda-build anaconda-client`.
+
+When a project has a Conda recipe, `all` includes Conda. To publish only
+to PyPI, use `build-pip` followed by `send-pip`. Without a recipe, `all`
+automatically skips Conda.
 
 ## Add it to a setuptools project
 
@@ -369,7 +392,7 @@ ionbus-build release send
 - **Credentials** are checked before the first upload. Use
   `TWINE_PASSWORD` or a keyring entry for `https://upload.pypi.org/legacy/`
   and `__token__`. Only production PyPI is supported. For Anaconda.org,
-  install `anaconda-client` and sign in. The CLI checks `whoami` and
+  sign in with `anaconda login`. The CLI checks `whoami` and
   reports the login separately from the target account.
 - **Recovery** starts by checking the remote services. Conda uploads
   precede PyPI. A failure stops the sequence and reports confirmed and

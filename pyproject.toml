@@ -25,6 +25,7 @@ release = ["build", "twine", "packaging", "keyring", "conda-package-streaming"]
 
 [tool.ionbus-build]
 profile = "ionbus"
+conda_outputs = ["ionbus-build", "ionbus-build-release"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

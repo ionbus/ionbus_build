@@ -6,14 +6,32 @@ the same version. It works with both three-part and four-part versions.
 
 ## Installation
 
-We recommend Conda for the base package.
+For building and publishing to both Conda and PyPI, we recommend the
+Conda release package on Python 3.11+.
 
 ```bash
-conda install -c ionbus -c conda-forge ionbus-build
+conda install -c ionbus -c conda-forge ionbus-build-release
 ```
 
-For a pip-managed environment, use `python -m pip install ionbus-build`.
-For publishing, follow the [release setup](https://github.com/ionbus/ionbus_build#quick-start).
+For Python builds and PyPI uploads with pip, install Git and your
+project's build requirements, then run
+
+```bash
+python -m pip install "ionbus-build[release]"
+```
+
+The pip extra includes `build` and `twine`. Its `conda-package-streaming`
+dependency verifies archives. For Conda builds, get
+[conda-build](https://docs.conda.io/projects/conda-build/en/stable/install-conda-build.html)
+through Conda or Pixi. For Anaconda.org uploads,
+[anaconda-client](https://pypi.org/project/anaconda-client/) is also
+available separately on PyPI. The Conda release package includes both.
+
+For just the version and tag APIs, use
+`conda install -c ionbus -c conda-forge ionbus-build` or
+`python -m pip install ionbus-build`. See the
+[release setup](https://github.com/ionbus/ionbus_build#quick-start)
+for Pixi and publishing credentials.
 
 ## Add it to your build
 
@@ -79,14 +97,15 @@ from ionbus_build.tags import next_version
 assert next_version("1.2.3.4", "Fix rounding #bugfix") == "1.2.3.5"
 ```
 
-Release automation requires Python 3.11+. Use the Conda setup linked
-above or run `python -m pip install "ionbus-build[release]"`.
-Version 0.1.0.0 added `--push`.
+## Preview a release
+
+Release automation requires Python 3.11+. Version 0.1.0.0 added `--push`.
 Run `ionbus-build release build --tag --dry-run` to preview a release.
 Omit `--dry-run` to create the local tag and build packages. The separate
 `send` command publishes verified files. Add `--push` to `send` or `all`
 to push the release tag only after all requested uploads succeed.
-Install Conda tools separately for projects with a Conda recipe.
+When a Conda recipe exists, `all` includes Conda. Use `build-pip` and
+`send-pip` for a PyPI-only release.
 
 Preview the full workflow with `ionbus-build release all --tag --push --dry-run`.
 See [Build and publish](https://github.com/ionbus/ionbus_build#build-and-publish)

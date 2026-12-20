@@ -31,6 +31,37 @@ test:
   commands:
     - python -c "import ionbus_build as ib; assert ib.__version__ == '{{ version }}'"
 
+outputs:
+  - name: ionbus-build
+  - name: ionbus-build-release
+    build:
+      noarch: generic
+    requirements:
+      run:
+        - {{ pin_subpackage('ionbus-build', exact=True) }}
+        - python >=3.11
+        - git
+        - pip
+        - setuptools >=77.0.3
+        - wheel
+        - python-build
+        - twine
+        - packaging
+        - keyring
+        - conda-package-streaming
+        - conda-build
+        - anaconda-client
+    test:
+      commands:
+        - git --version
+        - ionbus-build release --help
+        - python -m build --version
+        - python -m twine --version
+        - conda-build --version
+        - anaconda -s anaconda.org upload --help
+    about:
+      summary: Build and publish Python and Conda packages
+
 about:
   home: https://github.com/ionbus/ionbus_build
   license: MIT

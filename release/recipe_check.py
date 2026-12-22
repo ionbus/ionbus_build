@@ -8,7 +8,7 @@ from pathlib import Path
 from ..version import _key
 from . import templates
 from .config import ConfigurationError
-from .dependencies import RUN_KEY, conda_spec
+from .dependencies import RUN_KEY, conda_name, conda_spec
 from .setup_plan import Plan, read
 
 PYTHON_RANGE = re.compile(r">=\d+\.\d+(?:\.\d+)?(?:, *<\d+(?:\.\d+){0,2})?")
@@ -47,7 +47,7 @@ def plan_recipe(
         if not python or not PYTHON_RANGE.fullmatch(python):
             raise ConfigurationError(
                 "A supported Python range is required to generate a "
-                'recipe. Set --requires-python ">=3.9" or review the recipe manually.'
+                'recipe. Set --requires-python ">=3.9" or review manually.'
             )
         if path != "conda-recipe/meta.yaml":
             raise ConfigurationError(
@@ -102,8 +102,9 @@ def plan_recipe(
         match = re.match(r"[\w.-]+", row[1] or row[2])
         if not match or row[2] == "skip":
             continue
-        dep = row[2] or match[0]
-        if _key(dep) not in run and not (
-            _key(dep) == "DUCKDB" and "PYTHON_DUCKDB" in run
-        ):
+        dep = conda_name(match[0], row[2]) if row[1] else match[0]
+        # Existing recipes may use the original name without an override.
+        if not row[2] and _key(match[0]) in run:
+            continue
+        if _key(dep) not in run:
             plan.review.append(f"{path}: verify Conda run mapping for {dep}")

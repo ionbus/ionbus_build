@@ -77,7 +77,8 @@ def check_anaconda(account: str) -> None:
     if not match:
         raise IonBusBuildError("Cannot confirm Anaconda.org login")
     print(
-        f"Anaconda.org login {match[1]}, target {account}. Upload authorization unverified."
+        f"Anaconda.org login {match[1]}, target {account}. "
+        "Upload authorization unverified."
     )
 
 

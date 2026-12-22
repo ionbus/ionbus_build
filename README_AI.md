@@ -27,7 +27,9 @@ will be rewritten. Review CHECK, EDIT and OPTIONAL comments, the dependency
 mapping and the upload account. Rerun `check`. Status 1 means work remains,
 including files proposed by previews. Status 2 means an error. A successful
 check cannot validate arbitrary Python or Jinja logic. Verify the build.
-Do not stage or commit files without explicit permission.
+Keep Git writes confined to disposable test repositories. Never stage,
+commit or tag in a working checkout. Never push, even to a local test
+remote. Leave publication and tag pushes to the maintainer.
 
 Use this guide to integrate `ionbus-build` into a Python project or maintain
 the helper itself. Start with the [minimum setup checklist](README.md#minimum-setup-checklist)
@@ -63,8 +65,7 @@ ionbus-build release all --tag --push --dry-run
 ```
 
 Report the calculated version, destinations and any blocked checks.
-Stop here for a preview request. Only with authorization to tag, publish
-and push, run
+Stop after the preview. The maintainer runs the following command.
 
 ```bash
 ionbus-build release all --tag --push
@@ -139,6 +140,11 @@ sdist and use absolute URLs for links on PyPI. Preserve another project's
 existing README convention unless a change is requested.
 
 ### 4. Wire the existing setup call
+
+For new packages, use the public `ionbus_build.files.package_options`
+helper for discovery. Pass `**package_options("example_tools")` to
+`setup()` after the version argument. It supplies the package list,
+directory mapping and build command. Preserve custom setups on migration.
 
 For IonBus consumers, import `get_version` from `ionbus_build.version`
 in `setup.py` and pass `version=get_version()`. Keep the mapping from
@@ -314,10 +320,10 @@ commit and version first. Reuse an existing tag without `--tag`.
 Check the reported Anaconda.org login and target account. Confirmed
 uploads go to Conda first and then PyPI. If execution stops, check the
 services before retrying any file. Tags stay local by default.
-With explicit permission to push the release tag, add `--push` to `all` or
+The maintainer can add `--push` to `all` or
 the final `send`, `send-pip` or `send-conda` step. Preview with the same
 flags and `--dry-run`. If the push fails after publication, check the
-remote and retry only the printed Git command.
+remote and give the maintainer the printed Git command for recovery.
 
 ## Maintain IonBus Build itself
 
@@ -345,12 +351,23 @@ the checkout's CLI.
   comparisons if `ionbus_utils` is unavailable.
 
 ```bash
-python -m pytest -q -rs
+python -m pytest -q -rs -k 'not test_push_only_release and not test_push_after_send'
 ruff check --extend-select I .
 black --check .
 pyright .
 ty check .
 git diff --check
+```
+
+The two excluded test groups exercise pushes to local bare repositories.
+For the minimum setuptools check, run the consumer builds against both the
+installed backend and an isolated setuptools 71.0.0 target. The helper
+itself continues to build with the environment's newer setuptools.
+
+```bash
+minimum=$(mktemp -d)
+python -m pip install --target "$minimum" --no-deps setuptools==71.0.0
+IONBUS_TEST_SETUPTOOLS71="$minimum" python -m pytest -q tests/test_project.py
 ```
 
 Keep [README_PIP.md](README_PIP.md) concise and accurate for PyPI.

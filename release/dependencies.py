@@ -9,6 +9,7 @@ from typing import Any
 from .config import ConfigurationError
 from .setup_plan import read
 
+CONDA_NAMES = {"duckdb": "python-duckdb"}
 REQ = "requirements.txt"
 RUN_KEY = "IONBUS_BUILD_CONDA_RUN"
 
@@ -52,6 +53,11 @@ def entries(
     return result
 
 
+def conda_name(name: str, alias: str = "") -> str:
+    """Explicit overrides take precedence over shared name translations."""
+    return alias or CONDA_NAMES.get(name.lower(), name.lower())
+
+
 def conda_spec(label: str, value: str, alias: str) -> str | None:
     """Convert only unambiguous noarch requirements. Never evaluate markers."""
     if value and alias == "skip":
@@ -73,10 +79,8 @@ def conda_spec(label: str, value: str, alias: str) -> str | None:
             "and a # conda-only: replacement or a custom recipe."
         )
     name, constraint = match.groups()
-    if value and alias:
-        name = alias
-    elif value and name.lower() == "duckdb":
-        name = "python-duckdb"
+    if value:
+        name = conda_name(name, alias)
     if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]*", name):
         raise ConfigurationError(f"{label}: invalid Conda name {name!r}")
     return (name.lower() + " " + "".join(constraint.split())).strip()

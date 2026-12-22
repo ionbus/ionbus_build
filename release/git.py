@@ -229,7 +229,8 @@ def create_tag(config: Config, plan: ReleaseTag, branch: str) -> None:
         check_checkout(config, plan, branch, False)
     except IonBusBuildError as exc:
         raise VersionConflictError(
-            f"{exc}. Created local tag {plan.tag}. Inspect it before manual recovery: git tag -d {plan.tag}"
+            f"{exc}. Created local tag {plan.tag}. Inspect it "
+            f"before manual recovery: git tag -d {plan.tag}"
         ) from exc
     print(f"Created local tag {plan.tag}")
 
@@ -266,6 +267,7 @@ def push_tag(
     except (IonBusBuildError, OSError) as exc:
         raise GitCommandError(
             f"Publication succeeded but the tag push was not confirmed. {exc}. "
-            f"Check the remote and retry only the push: {push_command(config, plan)}"
+            f"Check the remote and retry only the push: "
+            f"{push_command(config, plan)}"
         ) from exc
     print(f"Published and pushed tag {plan.tag} to {config.remote}")

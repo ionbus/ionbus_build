@@ -246,6 +246,31 @@ def check_git(plan: Plan, prefix: str) -> None:
         plan.notes.append(f"Git check unavailable: {exc}")
 
 
+def version_source(root: Path, version_file: str, init: str) -> str:
+    """Inspect one relative re-export of __version__ without importing it."""
+    try:
+        tree = ast.parse(init)
+    except SyntaxError:
+        # The project may use newer Python syntax than the build host.
+        return init
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.ImportFrom) or node.level != 1:
+            continue
+        if not node.module or node.module == "_version":
+            continue
+        if any(
+            (item.asname or item.name) == "__version__" for item in node.names
+        ):
+            folder = Path(version_file).parent
+            helper = folder.joinpath(*node.module.split("."))
+            source = read(root, helper.with_suffix(".py").as_posix())
+            if source is None:
+                source = read(root, (helper / "__init__.py").as_posix())
+            if source is not None:
+                return source
+    return init
+
+
 def plan_project(root: Path, args: argparse.Namespace) -> Plan:
     if sys.version_info < (3, 11):
         raise ConfigurationError("Setup requires Python 3.11+")
@@ -303,16 +328,11 @@ def plan_project(root: Path, args: argparse.Namespace) -> Plan:
         plan.review.append(
             f"Rename repository directory to {module} for submodule imports"
         )
-    if read(root, version_file) is None:
-        if args.command == "init":
-            plan.add(version_file, templates.VERSION)
-        plan.notes.append(f"Builds create {version_file}. Ignore it in Git.")
-    if "_package_version" in init:
-        helper = version_file.replace("_version.py", "_package_version.py")
-        init += read(root, helper) or ""
-
-    if "_version" in init and not re.search(
-        r"(ImportError|ModuleNotFoundError|try_import|suppress\()", init
+    if read(root, version_file) is None and args.command == "init":
+        plan.add(version_file, templates.VERSION)
+    source = version_source(root, version_file, init)
+    if "_version" in source and not re.search(
+        r"(ImportError|ModuleNotFoundError|try_import|suppress\()", source
     ):
         plan.notes.append(
             "Could not confirm __init__.py handles a missing "

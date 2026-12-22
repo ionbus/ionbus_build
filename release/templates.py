@@ -78,7 +78,7 @@ def setup(module: str, src: bool) -> str:
 # Keep get_version() so artifacts share the version chosen by IonBus Build.
 from __future__ import annotations
 
-from ionbus_build.release.files import package_options
+from ionbus_build.files import package_options
 from ionbus_build.version import get_version
 from setuptools import setup
 

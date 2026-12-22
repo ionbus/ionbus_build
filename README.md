@@ -350,7 +350,7 @@ existing arguments such as `packages` and `package_dir`.
 
 ```python
 from setuptools import setup
-from ionbus_build.release.files import package_options
+from ionbus_build.files import package_options
 from ionbus_build.version import get_version
 
 setup(

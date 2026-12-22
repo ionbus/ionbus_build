@@ -267,6 +267,21 @@ Conda or Pixi for a single installation that covers both destinations.
 
 ## 2. Build-time versioning
 
+### Public build APIs
+
+Keep these imports stable for 1.x consumers. Both calls require Python
+3.11 or later and run from the project root.
+
+- `ionbus_build.version.get_version()` resolves the version and writes
+  the generated version module.
+- `ionbus_build.files.package_options(module, directory=".")` returns
+  setuptools keyword arguments for [file selection](README.md#choose-installed-files).
+  Call it after version generation so the generated module is included.
+  Pass the package directory relative to the project root for a src layout.
+  Keep the original `ionbus_build.release.files` import working.
+
+### Setuptools configuration
+
 Start with setuptools and keep `version` dynamic in `[project]`. Retain
 existing IonBus setuptools constraints during migration, including
 Flapi's higher minimum. Recommend a tested lower bound to outside
@@ -282,13 +297,13 @@ In `setup.py`, pass the version to the existing package configuration.
 
 ```python
 from setuptools import setup
+from ionbus_build.files import package_options
 from ionbus_build.version import get_version
 
 setup(
     script_name="setup.py",
     version=get_version(),
-    packages=["example_tools"],
-    package_dir={"example_tools": "."},
+    **package_options("example_tools"),
 )
 ```
 

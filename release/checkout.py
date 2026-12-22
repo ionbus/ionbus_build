@@ -38,6 +38,8 @@ def check_ignore(plan: Plan, version: str, tracked: set[str]) -> None:
         plan.review.append(
             f"{version} is generated. Remove it from Git tracking."
         )
+    if not ignored(plan.root, version):
+        plan.notes.append(f"Builds create {version}. Ignore it in Git.")
     if current is None:
         plan.add(name, template)
         return
@@ -80,7 +82,7 @@ def inspect_inputs(
     root = plan.root
     tracked = set(_git(root, "ls-files", "-z").split("\0"))
     check_ignore(plan, version, tracked)
-    inputs = set(plan.keep) | set(plan.files)
+    inputs = set(plan.keep)
     inputs.discard(version)
     prefix = f"src/{module}/" if src else ""
     managed = "package_options(" in setup
@@ -97,13 +99,13 @@ def inspect_inputs(
             if managed and name != version:
                 inputs.add(name)
             if preview:
-                status = (
-                    ""
-                    if name in tracked or name == version
-                    else ", untracked"
-                )
+                status = ""
+                if name in plan.files and name != version:
+                    status = ", planned"
+                elif name not in tracked and name != version:
+                    status = ", untracked"
                 plan.notes.append(f"FILE {module}/{key} ({reason}{status})")
-    missing = sorted(inputs - tracked)
+    missing = sorted(inputs - tracked - plan.files.keys())
     if missing:
         messages = plan.review if checking else plan.notes
         messages.append("Track for a fresh clone: " + ", ".join(missing))

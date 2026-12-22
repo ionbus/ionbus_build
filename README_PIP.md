@@ -87,13 +87,13 @@ __pycache__/
 
 ```python
 from setuptools import setup
+from ionbus_build.files import package_options
 from ionbus_build.version import get_version
 
 setup(
     script_name="setup.py",
     version=get_version(),
-    packages=["example_tools"],
-    package_dir={"example_tools": "."},
+    **package_options("example_tools"),
 )
 ```
 

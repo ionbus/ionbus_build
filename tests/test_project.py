@@ -13,7 +13,7 @@ import pytest
 from conftest import git
 from ionbus_build.release.cli import run
 from ionbus_build.release.config import load_config
-from ionbus_build.release.dependencies import runtime
+from ionbus_build.release.dependencies import CONDA_NAMES, runtime
 from ionbus_build.release.setup_plan import Plan
 
 INIT = ["init", "--requires-python", ">=3.9"]
@@ -182,8 +182,18 @@ def test_no_ambiguous_packages(flat: Path) -> None:
     assert not (flat / "setup.py").exists()
 
 
+# Keep default test runs offline. Exercise the minimum in a separate
+# target directory without downgrading the helper's own build backend.
+BACKENDS = ["installed"]
+if os.environ.get("IONBUS_TEST_SETUPTOOLS71"):
+    BACKENDS.append("71.0.0")
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
 @pytest.mark.parametrize("src", [False, True])
-def test_real_build(flat: Path, src: bool, helper: Path) -> None:
+def test_real_build(
+    flat: Path, src: bool, helper: Path, backend: str
+) -> None:
     if src:
         package = flat / "src/tiny_tools"
         package.mkdir(parents=True)
@@ -211,6 +221,10 @@ def test_real_build(flat: Path, src: bool, helper: Path) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.touch()
     assert run(INIT) == 0
+    assert (
+        "from ionbus_build.files import package_options"
+        in (flat / "setup.py").read_text()
+    )
     with (flat / "pyproject.toml").open("a") as stream:
         stream.write(
             'include_extensions=[".md",".pkl.gz"]\ninclude_files=["data/*.json"]\nexclude_files=["hidden.py"]\nexclude_directories=["tests"]\n'
@@ -230,6 +244,22 @@ def test_real_build(flat: Path, src: bool, helper: Path) -> None:
         IONBUS_BUILD_VERSION_TINY_TOOLS="1.2.3",
         PYTHONPATH=str(helper),
     )
+    if backend != "installed":
+        env["PYTHONPATH"] = os.pathsep.join(
+            [os.environ["IONBUS_TEST_SETUPTOOLS71"], str(helper)]
+        )
+        subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                (
+                    "import setuptools; "
+                    f"assert setuptools.__version__ == {backend!r}"
+                ),
+            ],
+            check=True,
+            env=env,
+        )
     subprocess.run(
         [sys.executable, "-m", "build", "--no-isolation"], check=True, env=env
     )
@@ -420,3 +450,72 @@ def test_git_required(
     monkeypatch.chdir(tmp_path)
     assert run(INIT) == 2
     assert not list(tmp_path.iterdir())
+
+
+def test_preview_separates_planned_files(
+    flat: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (flat / "__init__.py").unlink()
+    (flat / "existing.py").touch()
+    assert run(["check", "--files", "--requires-python", ">=3.9"]) == 1
+    lines = capsys.readouterr().out.splitlines()
+    assert "CREATE requirements.txt" in lines
+    assert "CREATE setup.py" in lines
+    assert "NOTE FILE tiny_tools/__init__.py (package, planned)" in lines
+    assert [line for line in lines if "Track for a fresh clone" in line] == [
+        "REVIEW Track for a fresh clone: existing.py"
+    ]
+
+
+def test_version_reexport(
+    flat: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (flat / "__init__.py").write_text("from .about import __version__\n")
+    helper = flat / "about.py"
+    helper.write_text(
+        "raise AssertionError('never import helpers')\n"
+        "try:\n    from ._version import __version__\n"
+        "except ModuleNotFoundError:\n    __version__ = 'unknown'\n"
+    )
+    assert run(INIT) == 0
+    git(flat, "add", ".")
+    (flat / "_version.py").unlink()
+    capsys.readouterr()
+    assert run(["check"]) == 0
+    output = capsys.readouterr().out
+    assert "Builds create" not in output
+    assert "Could not confirm" not in output
+    helper.write_text("from ._version import __version__\n")
+    assert run(["check"]) == 0
+    assert "Could not confirm" in capsys.readouterr().out
+
+
+def test_shared_conda_names(
+    flat: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setitem(CONDA_NAMES, "sample", "python-sample")
+    (flat / "requirements.txt").write_text(
+        "sample>=1\n# conda-only: other>=2\n"
+    )
+    assert run([*INIT, "--conda"]) == 0
+    assert runtime(flat) == ["python-sample >=1", "other >=2"]
+    recipe = flat / "conda-recipe/meta.yaml"
+    raw = recipe.read_text()
+    recipe.write_text(
+        raw[: raw.index("{% for dep")]
+        + "    - python-sample >=1\n    - other >=2\n"
+        + raw[raw.index("test:") :]
+    )
+    git(flat, "add", ".")
+    assert run(["check"]) == 0
+    recipe.write_text(recipe.read_text().replace("python-sample", "sample"))
+    assert run(["check"]) == 0
+    (flat / "requirements.txt").write_text("sample  # conda: special-name\n")
+    assert run(["check"]) == 1
+
+
+def test_legacy_file_import() -> None:
+    from ionbus_build.files import package_options
+    from ionbus_build.release.files import package_options as original
+
+    assert package_options is original

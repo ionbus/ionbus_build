@@ -20,6 +20,7 @@ def test_bootstrap(tmp_path: Path) -> None:
     for name in (
         "__init__.py",
         "__main__.py",
+        "files.py",
         "tags.py",
         "version.py",
         "setup.py",
@@ -83,6 +84,7 @@ def test_bootstrap(tmp_path: Path) -> None:
     wheel = tmp_path / f"ionbus_build-{version}-py3-none-any.whl"
     with zipfile.ZipFile(wheel) as result:
         assert "ionbus_build/_version.py" in result.namelist()
+        assert "ionbus_build/files.py" in result.namelist()
         assert "ionbus_build/release/cli.py" in result.namelist()
         info = f"ionbus_build-{version}.dist-info"
         assert f"{info}/licenses/LICENSE" in result.namelist()

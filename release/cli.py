@@ -323,7 +323,8 @@ def _release(config: Config, args: argparse.Namespace) -> int:
             != "https://upload.pypi.org/legacy"
         ):
             errors.append(
-                "Only production PyPI is supported. Check the Twine destination."
+                "Only production PyPI is supported. "
+                "Check the Twine destination."
             )
         if args.allow_unpushed:
             print("WARNING: remote ancestry bypassed (--allow-unpushed)")

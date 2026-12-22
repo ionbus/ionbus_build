@@ -74,8 +74,8 @@ any fixed `version` when you make it dynamic.
 
 ```toml
 [build-system]
-requires = ["setuptools>=84", "wheel", "ionbus-build>=1.0.2.0,<2"]
-build-backend = "setuptools.build_meta"
+requires = ["setuptools>=84", "wheel", "ionbus-build>=1.1.0.0,<2"]
+build-backend = "ionbus_build.backend"
 
 [project]
 name = "example-tools"
@@ -83,8 +83,12 @@ dynamic = ["version"]
 ```
 
 IonBus repositories double as importable Git submodules. Their root
-contains `__init__.py` and the package modules. In `setup.py`, map the
-import name to that root and use the default `_version.py` location.
+contains `__init__.py` and the package modules. The backend supplies
+the root mapping and writes `_version.py`. No `setup.py` is needed.
+Existing projects using `setuptools.build_meta` can keep their scripts.
+[Review migration steps](https://github.com/ionbus/ionbus_build/blob/main/README_SETUP.md#migrating-an-existing-setuppy)
+before switching. Keep the license file in Git.
+
 Commit these entries in `.gitignore` before the first import or build.
 Untracked build files can otherwise cause a dirty development version.
 
@@ -96,18 +100,6 @@ __pycache__/
 /dist/
 ```
 
-```python
-from setuptools import setup
-from ionbus_build.files import package_options
-from ionbus_build.version import get_version
-
-setup(
-    script_name="setup.py",
-    version=get_version(),
-    **package_options("example_tools"),
-)
-```
-
 Run `python -m build` from the repository root with the `build` frontend
 installed. A clean checkout tagged `1.2.3` builds as `1.2.3`. One commit
 later the build gets a version such as `1.2.4.dev1+gabc123`. Local edits
@@ -116,8 +108,7 @@ add `.dirty` to development versions.
 An unbuilt submodule must import without `_version.py`. The
 [setup guide](https://github.com/ionbus/ionbus_build/blob/main/README_SETUP.md#2-supply-the-version-to-setuptools)
 shows how to expose `__version__` with an `"unknown"` fallback.
-Other projects can keep their package layout and pass a relative
-`version_file` path to `get_version()`.
+The backend also supports one package under `src/`.
 
 ## Calculate the next tag
 

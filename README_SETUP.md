@@ -83,6 +83,10 @@ ionbus-build init --requires-python ">=3.9" --conda
 ionbus-build check --files
 ```
 
+For a new project, `init` selects `ionbus_build.backend` and leaves
+`setup.py` out of the checkout. It preserves existing setuptools scripts
+and backend choices. See [migrating a script](#migrating-an-existing-setuppy).
+
 `init` creates only missing files. It never overwrites your work, imports
 your project, stages files, creates tags or publishes. Review `CHECK`
 comments for detected values, `EDIT` for decisions you must make and
@@ -118,7 +122,7 @@ from the project description unless overridden in the Conda table.
 
 ### Choose installed files
 
-The generated `setup.py` calls `package_options`. It includes Python
+The backend calls `package_options()` to include Python
 files recursively, even under helpers, examples, tests and benchmarks
 without an `__init__.py`. **Markdown READMEs ship by default** anywhere
 under the package root. Matching is case-insensitive and includes
@@ -199,10 +203,9 @@ or publishing credentials.
    add `ionbus-build` to `[build-system].requires` and make `version` dynamic.
 2. **List runtime dependencies** in
    [`[project].dependencies`](#where-runtime-dependencies-go) in `pyproject.toml`.
-3. **Connect setuptools.** In [`setup.py`](#2-supply-the-version-to-setuptools),
-   call `get_version()` and map your package directory. Commit the ignore
-   rules and any files referenced by the build. For a Git submodule,
-   handle a missing `_version.py` in `__init__.py`.
+3. **[Configure versioning](#2-supply-the-version-to-setuptools).** Select
+   `ionbus_build.backend` and commit the ignore rules and referenced files.
+   Handle a missing `_version.py` when importing an unbuilt submodule.
 4. **[Build and verify](#3-build-and-verify).** Run `python -m build` from
    a checkout with a reachable version tag. For a project with no tags,
    use the first-build example below. Check the files in `dist/`.
@@ -217,7 +220,8 @@ or publishing credentials.
 | File | What you supply |
 | --- | --- |
 | `pyproject.toml` | Package name, build tools, supported Python versions and runtime dependencies or a pointer to a requirements file. |
-| `setup.py` | The package directory mapping and the call to `get_version()`. |
+| `setup.py` | Legacy setuptools integrations and the IonBus Build bootstrap only. |
+| `LICENSE` | Keep the project license in Git and reference it in `project.license-files`. |
 | `requirements.txt` | Legacy list of runtime dependencies when [configured in setuptools](#where-runtime-dependencies-go). |
 | `conda-recipe/meta.yaml` | Optional custom recipe. Omit it for generated recipes. |
 | `.gitignore` | Generated files and directories to exclude from Git. |
@@ -246,7 +250,7 @@ wheel when installing with pip. To prevent a fallback to a source build,
 use `python -m pip install --only-binary=example-tools example-tools`.
 
 The standalone tag API supports Python 3.9 and later.
-On Python 3.9 and 3.10 the CLI reports the 3.11 minimum and exits.
+Build and release commands require Python 3.11 or newer.
 
 IonBus packages support two ways to use the same code. You can install
 a wheel or check out the repository as a Git submodule and import it
@@ -259,7 +263,7 @@ parent_project/
         __init__.py
         helpers.py
         pyproject.toml
-        setup.py
+        LICENSE
         .gitignore
         README.md
         README_PIP.md
@@ -278,13 +282,20 @@ any fixed `[project].version` or competing version provider.
 ```toml
 [build-system]
 requires = ["setuptools>=84", "wheel", "ionbus-build>=1.1.0.0,<2"]
-build-backend = "setuptools.build_meta"
+build-backend = "ionbus_build.backend"
 
 [project]
 name = "example-tools"
+requires-python = ">=3.9"
 readme = "README_PIP.md"
+license-files = ["LICENSE"]
 dynamic = ["version"]
 ```
+
+Use your actual Python minimum and license filename. Keep the license
+text in Git. Set `license` to the applicable SPDX expression if known.
+The lower bound on `ionbus-build` ensures both pip and the generated
+Conda host environment resolve a version that provides the backend.
 
 Include `README_PIP.md` in the source distribution so a wheel built
 from that archive retains the PyPI description.
@@ -344,24 +355,37 @@ Existing projects can keep a dynamic file source. Never maintain both.
 
 ### 2. Supply the version to setuptools
 
-In `setup.py`, pass the result of `get_version()` to `setup()`. Preserve
-existing arguments such as `packages` and `package_dir`.
+With `ionbus_build.backend` and a dynamic version, setuptools receives
+the version, package directory and selected files automatically. Standard
+commands work from the project root.
 
-```python
-from setuptools import setup
-from ionbus_build.files import package_options
-from ionbus_build.version import get_version
-
-setup(
-    script_name="setup.py",
-    version=get_version(),
-    **package_options("example_tools"),
-)
+```bash
+python -m build
+python -m pip install .
+python -m pip install -e .
 ```
 
-The mapping tells setuptools to package the repository root as
-`example_tools`. See [file selection](#choose-installed-files).
-`script_name` keeps `setup.py` out of the installed modules.
+For `example-tools`, the backend maps `example_tools` to the repository
+root. It also supports one `src/example_tools/` package. Set
+`[tool.ionbus-build].import_name` if the import differs from the
+distribution name with hyphens converted to underscores.
+
+#### Migrating an existing setup.py
+
+A project using `setuptools.build_meta` and `setup.py` can keep that
+configuration. To migrate, first build a baseline wheel and source
+archive. Move any custom metadata, entry points and file rules into
+`pyproject.toml`. Keep the legacy build if it needs custom logic that
+the backend cannot express.
+
+In a disposable checkout, switch the build requirements and backend
+together, remove the consumer script and run `ionbus-build check --files`.
+Build again and compare the installed files, versions and dependencies.
+The backend rejects a root `setup.py` before setuptools can execute it.
+It also rejects competing version providers and package discovery settings.
+The helper's own repository retains its bootstrap `setup.py`.
+
+#### Version files and Git
 
 On a clean checkout tagged `1.2.3`, `get_version()` returns `"1.2.3"`
 to setuptools and writes `__version__ = "1.2.3"` to `_version.py` at

@@ -59,13 +59,14 @@ invalid input or an error. Setup checks run independently of releases.
 
 ### File handling
 
-Plan each file independently. A compatible existing `pyproject.toml`
-must not prevent creation of a missing `setup.py`, or vice versa.
+Use `ionbus_build.backend` by default for new consumers. Preserve existing
+setuptools scripts and generate the missing legacy script only for
+projects configured for that path.
 
 | File | If missing | If present |
 | --- | --- | --- |
 | `pyproject.toml` | Generate setuptools build requirements, project name, dynamic version and chosen dependency source. | Keep all contents. Report a fixed version, conflicting provider or missing settings and show suggested TOML edits. |
-| `setup.py` | Generate the consumer `get_version()` call and package mapping. | Preserve custom logic. Show the expected integration snippet for review without executing it. |
+| `setup.py` | Skip for the IonBus backend. Generate only for legacy setuptools projects. | Preserve custom logic. Show the expected integration snippet for review without executing it. |
 | `requirements.txt` | Only create a separate file on explicit `--requirements-file` request. | Reuse a compatible runtime list for new TOML. Preserve any dependency source already configured in existing TOML. |
 | `.gitignore` | Create the [generated-file rules](README_SETUP.md#2-supply-the-version-to-setuptools). | List missing patterns for the user to add. |
 | `conda-recipe/meta.yaml` | With `--conda`, enable temporary recipe generation in TOML. | Preserve the recipe, including custom paths and multiple outputs. Report missing integration settings. |
@@ -78,7 +79,7 @@ Use README_PIP.md, then README.md when available for Python metadata.
 Set Conda summary, homepage and license independently under about.
 
 Use the same [file selection](README_SETUP.md#choose-installed-files) for
-`check --files` and generated `setup.py`. Include nested Python even
+`check --files` and the backend. Include nested Python even
 without initializers. Include case-insensitive `README*.md` files under
 the package root unless `include_readmes = false`. This switch controls
 automatic selection only. Explicit inclusions still apply and exclusions
@@ -151,7 +152,7 @@ settings and respect the project's channel policy.
 
 | Other generated file | Header and nearby annotations |
 | --- | --- |
-| `setup.py` | Explain the import name and source directory. Mark both `CHECK` and show the expected import. Explain why `get_version()` should stay in place. |
+| Legacy `setup.py` | Explain the import name and source directory. Mark both `CHECK` and show the expected import. Explain why `get_version()` should stay in place. |
 | `requirements.txt` | Explain one runtime dependency per line. Give a commented example such as `# requests>=2.31`. Show Conda mapping directives. |
 | `.gitignore` | Explain why generated files affect versioning. Mark the version-file path for review and anchor `/build/` and `/dist/` at the repository root. |
 
@@ -178,7 +179,7 @@ Example preview for an existing flat package with a requirements file:
 
 ```text
 CREATE  pyproject.toml             use requirements.txt
-CREATE  setup.py                   map example_tools to .
+NOTE    ionbus_build.backend       map example_tools to .
 KEEP    requirements.txt           existing runtime list
 REVIEW  .gitignore                 missing *.egg-info/ and dist/
 REVIEW  pyproject.toml             preview with ionbus-build show-recipe
@@ -286,17 +287,31 @@ Keep these imports stable for 1.x consumers. Both calls require Python
   Pass the package directory relative to the project root for a src layout.
   Keep the original `ionbus_build.release.files` import working.
 
-### Setuptools configuration
-
-Start with setuptools and keep `version` dynamic in `[project]`. Use
-Python 3.11+ and setuptools 84+ to build IonBus packages. Keep the
-runtime Python minimum independent of the build tools.
+### Consumer backend
 
 ```toml
 [build-system]
-requires = ["setuptools>=84", "wheel", "ionbus-build>=1.0.2.0,<2"]
-build-backend = "setuptools.build_meta"
+requires = ["setuptools>=84", "wheel", "ionbus-build>=1.1.0.0,<2"]
+build-backend = "ionbus_build.backend"
 ```
+
+Declare `version` dynamic. The backend delegates the public PEP 517 and
+PEP 660 hooks to setuptools. A context variable activates the registered
+`setuptools.finalize_distribution_options` hook only for that call and
+that project root. Reset it even when setuptools raises. Unrelated builds
+can load the entry point without reading any project files.
+
+Resolve the version before selecting files. Apply the package mapping
+and build commands before automatic discovery. Reject competing version
+and discovery configuration and a root `setup.py` before delegation.
+The backend supports flat and single-package `src/` layouts. Keep
+Python 3.11+ for builds and preserve consumer runtime minimums.
+
+### Legacy setuptools configuration
+
+Existing projects using `setuptools.build_meta` can retain their script.
+IonBus Build itself uses the bootstrap script to load the local helper
+without requiring a previously installed copy.
 
 In `setup.py`, pass the version to the existing package configuration.
 
@@ -961,7 +976,7 @@ Prefer Conda packages from `conda-forge` and `ionbus`, including in Pixi
 environments. Keep the release dependencies in the
 [Conda recipe](conda-recipe/meta.yaml) and recommend `ionbus-build-release`
 in the [Quick start](README.md#quick-start). Omit version ranges from installation
-commands. Declare `ionbus-build>=1.0.2.0,<2` for generated consumer builds.
+commands. Declare `ionbus-build>=1.1.0.0,<2` for generated consumer builds.
 Versions 0.1.0.0 through 1.0.0.0 push only the tag. The pip alternative
 uses the `release` extra.
 

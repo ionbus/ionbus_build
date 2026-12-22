@@ -23,6 +23,7 @@ def test_bootstrap(tmp_path: Path, exclude_tests: bool) -> None:
         "__init__.py",
         "__main__.py",
         "files.py",
+        "backend.py",
         "tags.py",
         "version.py",
         "setup.py",
@@ -124,6 +125,7 @@ def test_bootstrap(tmp_path: Path, exclude_tests: bool) -> None:
     with zipfile.ZipFile(wheel) as result:
         assert "ionbus_build/_version.py" in result.namelist()
         assert "ionbus_build/files.py" in result.namelist()
+        assert "ionbus_build/backend.py" in result.namelist()
         for name in ("conftest.py", "test_build.py"):
             assert (
                 f"ionbus_build/tests/{name}" in result.namelist()
@@ -146,6 +148,9 @@ def test_bootstrap(tmp_path: Path, exclude_tests: bool) -> None:
         assert metadata.split("\n\n", 1)[1].strip() == description.strip()
         entry = f"{info}/entry_points.txt"
         assert b"ionbus-build = ionbus_build.release:main" in result.read(
+            entry
+        )
+        assert b"ionbus_build.backend:finalize_distribution" in result.read(
             entry
         )
         assert "ionbus_build/setup.py" not in result.namelist()

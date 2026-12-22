@@ -19,8 +19,15 @@ from ..tags import (
 )
 from . import templates
 from .checkout import inspect_inputs
-from .config import ConfigurationError, _name, load_config
+from .config import (
+    BACKEND,
+    BACKEND_MINIMUM,
+    ConfigurationError,
+    _name,
+    load_config,
+)
 from .dependencies import REQ, entries, sources
+from .layout import package_root
 from .recipe_check import PYTHON_RANGE, plan_recipe
 from .setup_plan import Plan, read, safe_path
 
@@ -47,40 +54,13 @@ def strings(value: Any, label: str) -> list[str]:
 
 
 def layout(plan: Plan) -> tuple[str | None, str]:
-    root = plan.root
-    flat = read(root, "__init__.py")
-    src = safe_path(root, "src")
-    packages = (
-        [
-            p
-            for p in src.iterdir()
-            if p.is_dir() and (p / "__init__.py").is_file()
-        ]
-        if src.is_dir()
-        else []
-    )
-    if (
-        flat is None
-        and not src.exists()
-        and not any(
-            p.is_dir() and (p / "__init__.py").is_file()
-            for p in root.iterdir()
-            if not p.name.startswith(".")
-        )
-    ):
+    base = package_root(plan.root)
+    if base is None:
         plan.add("__init__.py", templates.INIT)
         return None, templates.INIT
-    if flat is not None and not packages:
-        plan.keep.append("__init__.py")
-        return None, flat
-    if flat is None and len(packages) == 1:
-        module = packages[0].name
-        plan.keep.append(f"src/{module}/__init__.py")
-        return module, read(root, f"src/{module}/__init__.py") or ""
-    raise ConfigurationError(
-        "Expected __init__.py at the root or one "
-        "src/<package>/__init__.py. Review package discovery manually."
-    )
+    path = (base / "__init__.py").as_posix()
+    plan.keep.append(path)
+    return base.name or None, read(plan.root, path) or ""
 
 
 def dependencies(
@@ -178,11 +158,27 @@ def check_setup(plan: Plan, setup: str, version_file: str) -> None:
         )
 
 
+def backend_floor(requirement: str) -> bool:
+    name = re.match(r"ionbus[-_]build\b", requirement, re.IGNORECASE)
+    if not name:
+        return False
+    minimum = tuple(map(int, BACKEND_MINIMUM.split(".")))
+    spec = requirement[name.end() :].partition(";")[0]
+    for bound in spec.split(","):
+        match = re.fullmatch(r"\s*(?:>=?|~=|==)\s*(\d+(?:\.\d+)*)\s*", bound)
+        if match:
+            parts = tuple(map(int, match[1].split(".")))
+            if parts + (0,) * (len(minimum) - len(parts)) >= minimum:
+                return True
+    return False
+
+
 def check_metadata(plan: Plan, data: dict[str, Any], bootstrap: bool) -> None:
     project = table(data, "project")
     system = table(data, "build-system")
     backend = system.get("build-backend", "setuptools.build_meta")
     if backend not in (
+        BACKEND,
         "setuptools.build_meta",
         "setuptools.build_meta:__legacy__",
     ):
@@ -195,12 +191,24 @@ def check_metadata(plan: Plan, data: dict[str, Any], bootstrap: bool) -> None:
         re.split(r"[\s<>=!~;\[]", item)[0].lower().replace("_", "-")
         for item in requires
     }
-    if "setuptools" not in build or (
-        "ionbus-build" not in build and not bootstrap
+    if (
+        (backend == BACKEND and "wheel" not in build)
+        or "setuptools" not in build
+        or ("ionbus-build" not in build and not bootstrap)
     ):
         plan.review.append(
             f"{TOML}: include setuptools, wheel and ionbus-build in "
             "[build-system].requires"
+        )
+    # Keep check usable without packaging. Flag unrecognized bounds for review.
+    if (
+        backend == BACKEND
+        and "ionbus-build" in build
+        and not any(backend_floor(item) for item in requires)
+    ):
+        plan.review.append(
+            f"{TOML}: confirm build requirements enforce "
+            f"ionbus-build>={BACKEND_MINIMUM},<2"
         )
     tool = table(data, "tool")
     if any(
@@ -222,6 +230,18 @@ def check_metadata(plan: Plan, data: dict[str, Any], bootstrap: bool) -> None:
         plan.review.append(f"{TOML}: missing README {readme}")
     elif isinstance(readme, str):
         plan.keep.append(readme)
+    for pattern in strings(
+        project.get("license-files", []), "project.license-files"
+    ):
+        safe_path(plan.root, pattern)
+        matches = [p for p in plan.root.glob(pattern) if p.is_file()]
+        if not matches:
+            plan.review.append(f"{TOML}: missing license {pattern}")
+        for path in matches:
+            relative = path.relative_to(plan.root).as_posix()
+            safe_path(plan.root, relative)
+            if relative not in plan.keep:
+                plan.keep.append(relative)
     license_spec = project.get("license")
     if isinstance(license_spec, dict) and isinstance(
         license_spec.get("file"), str
@@ -392,6 +412,11 @@ def plan_project(root: Path, args: argparse.Namespace) -> Plan:
         or "conda_recipe" in settings
     )
     config = load_config(root) if raw is not None and existing_name else None
+    use_backend = (
+        setup is None and not bootstrap and "setup.cfg" not in plan.keep
+        if raw is None
+        else table(data, "build-system").get("build-backend") == BACKEND
+    )
     uses_file, deps = dependencies(
         plan, data, raw is None, args.requirements_file
     )
@@ -423,12 +448,17 @@ def plan_project(root: Path, args: argparse.Namespace) -> Plan:
                     uses_file,
                     conda and not external,
                     readme,
+                    use_backend,
                 ),
             )
     else:
         plan.keep.append(TOML)
         if not existing_name:
             plan.review.append(f'{TOML}: set [project].name = "{name}"')
+        if use_backend and setup is not None:
+            raise ConfigurationError(
+                "Remove setup.py or keep setuptools.build_meta"
+            )
         if config and config.import_name != module:
             plan.review.append(
                 f'{TOML}: set [tool.ionbus-build].import_name = "{module}"'
@@ -438,7 +468,11 @@ def plan_project(root: Path, args: argparse.Namespace) -> Plan:
             from .setup_plan import suggest_metadata
 
             suggest_metadata(plan, raw, data, conda and not external)
-    if setup is None:
+    if use_backend:
+        plan.notes.append(
+            "ionbus_build.backend manages version and package files without setup.py"
+        )
+    elif setup is None:
         if "version" in project or any(
             k in table(data, "tool")
             for k in ("setuptools_scm", "setuptools-git-versioning")
@@ -510,7 +544,8 @@ def plan_project(root: Path, args: argparse.Namespace) -> Plan:
         bool(src),
         version_file,
         settings,
-        setup or plan.files.get("setup.py", ""),
+        use_backend
+        or "package_options(" in (setup or plan.files.get("setup.py", "")),
         args.files,
         args.command == "check",
     )

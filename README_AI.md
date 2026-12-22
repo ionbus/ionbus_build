@@ -86,7 +86,7 @@ history before considering an override. See the
 
 Every IonBus repository must work as an unbuilt Git submodule and as an
 installed package. The repository root **is** the import package. Keep
-`__init__.py`, modules, `setup.py` and `pyproject.toml` at that root.
+`__init__.py`, modules, `LICENSE` and `pyproject.toml` at that root.
 Do not introduce `src/` or a second directory named after the package.
 Keep subpackages under the root. Preserve the existing layout in
 non-IonBus projects.
@@ -95,7 +95,7 @@ non-IonBus projects.
 
 | Request | Use | Effect |
 | --- | --- | --- |
-| Version a real build | `ionbus_build.version.get_version` in `setup.py` | Returns a string and writes a Python file |
+| Version a real build | `ionbus_build.backend` with a dynamic version | Returns a string and writes a Python file |
 | Build a wheel and source distribution | `python -m build` in the project root | Writes artifacts to `dist/` |
 | Calculate from a known tag and subject | `ionbus_build.tags.next_version(tag, subject)` | Pure calculation |
 | Calculate from Git | `ionbus_build.tags.next_version_from_git(repo_dir)` | Reads Git without writing files |
@@ -103,8 +103,8 @@ non-IonBus projects.
 
 Use Python 3.11+ for builds, editable installs and release previews. Keep
 the base package and tag API importable on Python 3.9+. Do not raise a
-consumer's runtime minimum solely for this build dependency. On 3.9 and
-3.10 the CLI prints the minimum version and exits with status 2.
+consumer's runtime minimum solely for this build dependency. Older interpreters can import
+the runtime package and use the tag APIs.
 For pip users on those versions, publish a compatible wheel. Installing
 from an sdist requires Python 3.11+. Keep Conda's `host` Python at 3.11+
 and match `run` to the project's `requires-python` constraint.
@@ -122,14 +122,15 @@ supported Python versions. Preserve unrelated settings and local edits.
 
 ### 2. Check the backend
 
-The integration below assumes setuptools. If the project uses another
-backend, establish its version hook before editing. Avoid switching backends
-as a side effect.
+Use `build-backend = "ionbus_build.backend"` for new consumers. The
+backend delegates to setuptools and activates file selection only during
+its own hooks. Preserve existing backends unless migration was requested.
+Reject combining this backend with a root `setup.py`.
 
 ### 3. Declare the helper
 
 For IonBus consumers, include `setuptools>=84`, `wheel` and
-`ionbus-build>=1.0.2.0,<2` in `[build-system].requires`. In `[project]`,
+`ionbus-build>=1.1.0.0,<2` in `[build-system].requires`. In `[project]`,
 keep `name`, remove a static `version` and add `"version"` to `dynamic` once. Remove competing version
 providers after checking their other uses. Only add a runtime dependency if
 the shipped code imports the helper.
@@ -147,20 +148,14 @@ For IonBus packages, use `README.md` for the repository guide and
 sdist and use absolute URLs for links on PyPI. Preserve another project's
 existing README convention unless a change is requested.
 
-### 4. Wire the existing setup call
+### 4. Verify package discovery
 
-For new packages, use the public `ionbus_build.files.package_options`
-helper for discovery. Pass `**package_options("example_tools")` to
-`setup()` after the version argument. It supplies the package list,
-directory mapping and build command. Preserve custom setups on migration.
-
-For IonBus consumers, import `get_version` from `ionbus_build.version`
-in `setup.py` and pass `version=get_version()`. Keep the mapping from
-the import name to the repository root. For `example-tools` that means
-`packages=["example_tools"]` and `package_dir={"example_tools": "."}`.
-Keep all existing subpackages, data and entry points. Set
-`script_name="setup.py"` so setuptools excludes the build script.
-IonBus Build itself uses the bootstrap described below.
+Run `ionbus-build check --files`. The backend calls `get_version()` before
+`package_options()`, so the generated version is included even on a fresh
+clone. Confirm `import_name`, data files, exclusions and the tracked license.
+For migration, [compare archives](README_SETUP.md#migrating-an-existing-setuppy)
+with the legacy build. Keep custom logic on `setuptools.build_meta` until
+it has a tested equivalent. Preserve the helper's bootstrap script.
 
 ### 5. Keep generated files out of Git and in distributions
 

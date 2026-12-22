@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import keyword
 import re
 import sys
 from dataclasses import dataclass
@@ -15,6 +16,9 @@ from ..tags import (
     VersionPolicy,
     VersionRules,
 )
+
+BACKEND = "ionbus_build.backend"
+BACKEND_MINIMUM = "1.1.0.0"
 
 _NAME = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9_.-]*[A-Za-z0-9])?")
 
@@ -37,6 +41,7 @@ class Config:
     branch: str
     generated: dict[str, Any] | None
     mappings: dict[str, str | bool]
+    use_backend: bool = False
 
     @property
     def has_conda(self) -> bool:
@@ -105,6 +110,47 @@ def _policy(value: Any) -> VersionPolicy:
         raise ConfigurationError(str(exc)) from exc
 
 
+def _validate_backend(root: Path, project: dict, tool: dict) -> None:
+    """Reject competing build inputs before invoking setuptools."""
+    if (root / "setup.py").exists() or (root / "setup.py").is_symlink():
+        raise ConfigurationError(
+            "ionbus_build.backend conflicts with setup.py. "
+            "Keep setuptools.build_meta or migrate the script's "
+            "settings into pyproject.toml and remove setup.py."
+        )
+    dynamic = project.get("dynamic", [])
+    if (
+        "version" in project
+        or not isinstance(dynamic, list)
+        or "version" not in dynamic
+    ):
+        raise ConfigurationError(
+            "ionbus_build.backend requires a dynamic project version"
+        )
+    st = tool.get("setuptools", {})
+    if not isinstance(st, dict):
+        raise ConfigurationError("Expected [tool.setuptools] table")
+    providers = st.get("dynamic", {})
+    if (
+        not isinstance(providers, dict)
+        or "version" in providers
+        or "setuptools_scm" in tool
+        or "setuptools-git-versioning" in tool
+    ):
+        raise ConfigurationError("Remove competing version providers")
+    if {
+        "packages",
+        "package-dir",
+        "py-modules",
+        "package-data",
+        "include-package-data",
+    } & st.keys():
+        raise ConfigurationError(
+            "Use [tool.ionbus-build] for file selection or keep "
+            "setuptools.build_meta for custom package discovery."
+        )
+
+
 def load_config(root: Path, *, compare: bool = False) -> Config:
     """Load one project. The upload account must be set explicitly."""
     if sys.version_info < (3, 11):
@@ -125,11 +171,17 @@ def load_config(root: Path, *, compare: bool = False) -> Config:
     if not isinstance(project, dict):
         raise ConfigurationError("Missing [project] table")
     name = _name(project.get("name"), "project.name")
+    system = data.get("build-system", {})
+    if not isinstance(system, dict):
+        raise ConfigurationError("Expected [build-system] table")
+    use_backend = system.get("build-backend") == BACKEND
     tool = data.get("tool", {})
     if not isinstance(tool, dict):
         raise ConfigurationError("Expected a [tool] table")
     from .files import KEYS, rules
 
+    if use_backend:
+        _validate_backend(root, project, tool)
     cfg = _table(
         tool.get("ionbus-build", {}),
         "ionbus-build",
@@ -153,6 +205,10 @@ def load_config(root: Path, *, compare: bool = False) -> Config:
         x.isidentifier() for x in module.split(".")
     ):
         raise ConfigurationError("Invalid import_name")
+    if use_backend and (
+        not module.isidentifier() or keyword.iskeyword(module)
+    ):
+        raise ConfigurationError("Expected a single Python import name")
     recipe = cfg.get("conda_recipe", "conda-recipe")
     if (
         not isinstance(recipe, str)
@@ -200,4 +256,5 @@ def load_config(root: Path, *, compare: bool = False) -> Config:
         branch,
         generated,
         mappings(cfg.get("conda_names", {})),
+        use_backend,
     )

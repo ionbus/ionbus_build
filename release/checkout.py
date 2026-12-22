@@ -75,7 +75,7 @@ def inspect_inputs(
     src: bool,
     version: str,
     settings: dict,
-    setup: str,
+    managed: bool,
     preview: bool,
     checking: bool,
 ) -> None:
@@ -85,7 +85,6 @@ def inspect_inputs(
     inputs = set(plan.keep)
     inputs.discard(version)
     prefix = f"src/{module}/" if src else ""
-    managed = "package_options(" in setup
     if preview or managed:
         paths = selected(root / prefix, settings)
         paths.setdefault("__init__.py", "package")

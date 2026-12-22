@@ -121,8 +121,10 @@ ionbus-build release send --push
   exact version before running it. **All** builds and publishes in one run.
 - **Python** builds use a temporary export of tracked files and
   `python -m build --no-isolation`. Install your project's build
-  requirements in the active environment. If the build frontend is
-  absent, a setuptools project can fall back to `setup.py`. The wheel
+  requirements in the active environment. For `ionbus_build.backend`,
+  install the helper distribution so setuptools can discover its plugin.
+  A source directory on `PYTHONPATH` alone is insufficient. Only legacy
+  projects with a script can fall back to `setup.py`. The wheel
   must contain the generated `_version.py`. Configure `import_name` if
   the module name differs from the normalized distribution name.
 - **Conda** builds require `conda-build`. See the

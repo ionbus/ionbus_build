@@ -20,6 +20,9 @@ PyPI = "https://pypi.org/project/ionbus-build/"
 [project.scripts]
 ionbus-build = "ionbus_build.release:main"
 
+[project.entry-points."setuptools.finalize_distribution_options"]
+ionbus_build = "ionbus_build.backend:finalize_distribution"
+
 [project.optional-dependencies]
 release = ["build", "twine", "packaging", "keyring", "conda-package-streaming"]
 

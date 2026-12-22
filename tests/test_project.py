@@ -75,7 +75,7 @@ def test_read_only_then_repeat(
     assert (flat / "__init__.py").read_bytes() == before[flat / "__init__.py"]
 
 
-@pytest.mark.parametrize("file", ["pyproject.toml", "setup.py", ".gitignore"])
+@pytest.mark.parametrize("file", ["pyproject.toml", ".gitignore"])
 def test_partial_setup(flat: Path, file: str) -> None:
     assert run(INIT) == 0
     target = flat / file
@@ -228,10 +228,8 @@ def test_real_build(
         (flat / "tests").mkdir()
         (flat / "tests/test_external.py").touch()
     assert run(INIT) == 0
-    assert (
-        "from ionbus_build.files import package_options"
-        in (flat / "setup.py").read_text()
-    )
+    assert not (flat / "setup.py").exists()
+    assert load_config(flat).use_backend
     with (flat / "pyproject.toml").open("a") as stream:
         stream.write(
             'include_extensions=[".md",".pkl.gz"]\ninclude_files=["data/*.json"]\nexclude_files=["hidden.py"]\nexclude_directories=["tests"]\n'
@@ -297,7 +295,10 @@ def test_real_build(
             "tiny_tools-1.2.3.dist-info/METADATA"
         )
     with tarfile.open(next((flat / "dist").glob("*.tar.gz"))) as archive:
-        assert not any("/tests/" in n for n in archive.getnames())
+        assert not any(
+            "/tests/" in n or n.endswith("/setup.py")
+            for n in archive.getnames()
+        )
         assert any(
             n.endswith("/requirements.txt") for n in archive.getnames()
         )
@@ -310,7 +311,7 @@ def test_proposed_edits_are_read_only(
     capsys.readouterr()
     file = flat / "pyproject.toml"
     file.write_text(
-        file.read_text().replace(', "ionbus-build>=1.0.2.0,<2"', "")
+        file.read_text().replace(', "ionbus-build>=1.1.0.0,<2"', "")
     )
     (flat / ".gitignore").write_text("# local rules\n")
     before = snapshot(flat)
@@ -325,9 +326,9 @@ def test_proposed_edits_are_read_only(
 
 def test_existing_project_name_wins(flat: Path) -> None:
     assert run([*INIT, "--name", "real-project"]) == 1
-    (flat / "setup.py").unlink()
     assert run(["init"]) == 1
-    assert '"real_project", "."' in (flat / "setup.py").read_text()
+    assert load_config(flat).import_name == "real_project"
+    assert not (flat / "setup.py").exists()
 
 
 def legacy_recipe(flat: Path) -> Path:
@@ -370,33 +371,6 @@ def test_incompatible_configuration(flat: Path) -> None:
     before = snapshot(flat)
     assert run(INIT) == 2
     assert snapshot(flat) == before
-
-
-@pytest.fixture(scope="module")
-def helper(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """Supply the unreleased helper to the build frontend in isolation."""
-    import shutil
-
-    path = tmp_path_factory.mktemp("helper")
-    root = Path(__file__).resolve().parents[1]
-    shutil.copytree(
-        root,
-        path / "ionbus_build",
-        ignore=shutil.ignore_patterns(
-            ".git", "__pycache__", "dist", "build", "feedback", ".venv"
-        ),
-    )
-    subprocess.run(
-        [sys.executable, "-m", "build", "--wheel", "--no-isolation"],
-        cwd=path / "ionbus_build",
-        check=True,
-        env=dict(os.environ, IONBUS_BUILD_VERSION_IONBUS_BUILD="1.0.2.0"),
-    )
-    with zipfile.ZipFile(
-        next((path / "ionbus_build/dist").glob("*.whl"))
-    ) as wheel:
-        wheel.extractall(path / "installed")
-    return path / "installed"
 
 
 def test_empty_package(
@@ -493,7 +467,7 @@ def test_preview_separates_planned_files(
     assert run(["check", "--files", "--requires-python", ">=3.9"]) == 1
     lines = capsys.readouterr().out.splitlines()
     assert "CREATE requirements.txt" not in lines
-    assert "CREATE setup.py" in lines
+    assert "CREATE setup.py" not in lines
     assert "NOTE FILE tiny_tools/__init__.py (package, planned)" in lines
     assert [line for line in lines if "Track for a fresh clone" in line] == [
         "REVIEW Track for a fresh clone: existing.py"

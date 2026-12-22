@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from .config import BACKEND, BACKEND_MINIMUM
+
 
 def metadata(
     name: str,
@@ -10,14 +12,16 @@ def metadata(
     requirements: bool,
     conda: bool,
     readme: str | None,
+    use_backend: bool,
 ) -> str:
-    minimum = "1.1.0.0" if conda else "1.0.2.0"
+    minimum = BACKEND_MINIMUM if conda or use_backend else "1.0.2.0"
+    backend = BACKEND if use_backend else "setuptools.build_meta"
     content = f"""# Configure the package name and Python support here.
 # Review CHECK settings. Follow EDIT instructions for the stated task.
 #   OPTIONAL settings can stay commented out.
 [build-system]
 requires = ["setuptools>=84", "wheel", "ionbus-build>={minimum},<2"]
-build-backend = "setuptools.build_meta"
+build-backend = "{backend}"
 
 [project]
 # CHECK The installation name can differ from the import name ({module}).
@@ -27,7 +31,7 @@ name = "{name}"
 # Python versions, publish a compatible wheel so pip can skip the build.
 requires-python = "{python}"
 {f'readme = "{readme}"' if readme else '# OPTIONAL readme = "README.md"'}
-# Git supplies the version through setup.py.
+# Git supplies the version at build time.
 """
     if requirements:
         content += """dynamic = ["version", "dependencies"]
@@ -131,7 +135,7 @@ setup(
 
 def ignores(version_path: str) -> str:
     return f"""# Ignore generated files so repeated builds keep the Git version.
-# CHECK The first path must match the version file written by setup.py.
+# CHECK The first path must match the version file written during the build.
 /{version_path}
 __pycache__/
 *.egg-info/

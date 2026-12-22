@@ -195,6 +195,20 @@ def _artifacts(
                 errors.append(f"Missing {wheel}")
         print(f"Python artifacts: {wheel}, {source}")
         if building:
+            if config.use_backend:
+                from importlib.metadata import entry_points
+
+                plugins = entry_points(
+                    group="setuptools.finalize_distribution_options"
+                )
+                if not any(
+                    ep.value == "ionbus_build.backend:finalize_distribution"
+                    for ep in plugins
+                ):
+                    errors.append(
+                        "Install a backend-capable ionbus-build in the "
+                        "active environment before a non-isolated build"
+                    )
             frontend = _has_entry_point("build")
             if frontend:
                 commands.append("python -m build --no-isolation")

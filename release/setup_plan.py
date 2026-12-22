@@ -7,7 +7,7 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .config import ConfigurationError
+from .config import BACKEND, BACKEND_MINIMUM, ConfigurationError
 
 
 def safe_path(root: Path, name: str) -> Path:
@@ -120,7 +120,10 @@ def suggest_metadata(plan: Plan, raw: str, data: dict, conda: bool) -> None:
                 if match[1].strip() and not match[1].rstrip().endswith(",")
                 else ""
             )
-            minimum = "1.1.0.0" if conda else "1.0.2.0"
+            backend = expected["build-system"].get("build-backend")
+            minimum = (
+                BACKEND_MINIMUM if conda or backend == BACKEND else "1.0.2.0"
+            )
             helper = f"ionbus-build>={minimum},<2"
             proposed = raw[:pos] + sep + f'"{helper}"' + raw[pos:]
             requirements.append(helper)

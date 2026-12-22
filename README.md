@@ -2,11 +2,13 @@
 
 **Build Python packages for pip and Conda with one command.** IonBus Build
 creates a wheel and source archive for PyPI alongside a Conda package.
-Both builds share a Git version. New projects use `pyproject.toml` as the
-**single source of truth** for runtime dependencies. We’re phasing out
-`requirements.txt` so you can change a dependency once and keep pip and
-Conda in sync. [Conda overrides](README_SETUP.md#conda-source-files)
-cover package names and dependencies that differ between the two.
+Both builds share a Git version and use `pyproject.toml` as the
+**single source of truth** for packaging. New projects use
+[`ionbus_build.backend`](README_SETUP.md#1-declare-the-build-dependency)
+to generate the version and select files. You can skip `setup.py`,
+`requirements.txt` and a hand-written Conda recipe. Use
+[Conda overrides](README_SETUP.md#conda-source-files) for differences
+between package formats.
 
 By default, **the repository root is the Python package**. Put
 `__init__.py` and your modules directly in `example_tools/`. You can

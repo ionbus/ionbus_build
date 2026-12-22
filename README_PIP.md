@@ -6,9 +6,11 @@ archive and Conda packages, and uploads them to the requested destinations.
 Without a Conda recipe, it builds Python distributions only.
 
 Start with the [setup checklist](https://github.com/ionbus/ionbus_build/blob/main/README_SETUP.md#minimum-setup-checklist).
-The 1.0 templates use one `requirements.txt` for Python and Conda runtime
-dependencies. Use `--no-requirements-file` for inline project dependencies.
-The Conda recipe supplies its own summary and build tools.
+New projects use `pyproject.toml` as the single source of truth for pip
+and generated Conda dependencies. Run `ionbus-build dependencies` to
+preview a pip install command and `ionbus-build show-recipe` to inspect
+[Conda overrides](https://github.com/ionbus/ionbus_build/blob/main/README_SETUP.md#conda-overrides).
+Existing file-based projects remain supported.
 
 ## Installation
 

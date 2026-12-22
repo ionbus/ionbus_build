@@ -6,7 +6,6 @@ import re
 from pathlib import Path
 
 from ..version import _key
-from . import templates
 from .config import ConfigurationError
 from .dependencies import RUN_KEY, conda_name, conda_spec
 from .setup_plan import Plan, read
@@ -53,13 +52,20 @@ def plan_recipe(
             raise ConfigurationError(
                 "Review the source path and create the custom recipe manually."
             )
-        plan.add(
-            path,
-            templates.recipe(name, module, python.replace(" ", "")),
-        )
-        existing = plan.files[path]
-    else:
-        plan.keep.append(path)
+        for row in deps:
+            try:
+                conda_spec(*row, python=python, notes=plan.notes)
+            except ConfigurationError as exc:
+                plan.review.append(str(exc))
+        return
+    plan.keep.append(path)
+    from .config import load_config
+
+    local = (
+        load_config(plan.root).mappings
+        if (plan.root / "pyproject.toml").is_file()
+        else {}
+    )
     active = "\n".join(
         line
         for line in existing.splitlines()
@@ -93,7 +99,9 @@ def plan_recipe(
     for row in deps:
         if RUN_KEY in active:
             try:
-                spec = conda_spec(*row)
+                spec = conda_spec(
+                    *row, local=local, notes=plan.notes, python=python or ""
+                )
                 if spec:
                     plan.notes.append(f"Conda run: {spec}")
             except ConfigurationError as exc:

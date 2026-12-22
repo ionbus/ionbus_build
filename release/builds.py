@@ -114,7 +114,23 @@ def build_conda(config: Config, version: str, *, local: bool) -> list[Path]:
         # Render and build from the same export, separate from --croot.
         work = config.root if local else _export_sources(config, stage)
         recipe = work / config.recipe
-        meta = (recipe / "meta.yaml").read_text(encoding="utf-8")
+        if config.generated is not None:
+            from .config import load_config
+            from .recipes import generate
+
+            exported = load_config(work)
+            archive = None
+            if config.generated.get("source") == "sdist":
+                _, archive = verify_python(
+                    config, version, config.root / "dist"
+                )
+            recipe = stage / "recipe"
+            generate(exported, version, archive=archive, preview=False).stage(
+                recipe
+            )
+            meta = ""
+        else:
+            meta = (recipe / "meta.yaml").read_text(encoding="utf-8")
         from .dependencies import RUN_KEY, runtime
 
         if RUN_KEY in meta:
@@ -146,6 +162,20 @@ def build_conda(config: Config, version: str, *, local: bool) -> list[Path]:
             or any(p.parent.parent != root for p in planned)
         ):
             raise ArtifactError("Unexpected Conda output paths or count")
+        if config.generated is not None:
+            for output_name in config.outputs:
+                prefix = f"{output_name}-{version}-"
+                if (
+                    sum(
+                        p.name.startswith(prefix)
+                        and p.parent.name == "noarch"
+                        for p in planned
+                    )
+                    != 1
+                ):
+                    raise ArtifactError(
+                        f"Unexpected rendered output for {output_name}"
+                    )
         _run(command, work, env)
         files = verify_conda(root, config, version)
         if set(planned) != set(files):

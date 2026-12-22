@@ -1,8 +1,8 @@
 # IonBus Build agent guide
 
 IonBus Build coordinates PyPI and Conda builds and releases from one
-Git version. The 1.0 templates use one runtime list for setuptools and
-Conda. Check hand-written recipes separately. Before publication, run
+Git version. Setuptools and generated Conda recipes use the same runtime
+dependencies. Check hand-written recipes separately. Before publication, run
 `python /path/to/ionbus_build check` from the consumer checkout.
 
 ## Inspect or initialize a consumer
@@ -11,9 +11,11 @@ Run `ionbus-build check` first. Use `check --diff` to preview suggested
 changes. For a new root package or single `src/` package, preview
 `ionbus-build init --requires-python ">=3.9" --conda --dry-run` with
 the project's actual supported minimum and omit `--conda` if unnecessary.
-Use the default `requirements.txt` unless inline metadata is requested
-with `--no-requirements-file`. If the minimum
-is unknown, ask. See [setup options](README_SETUP.md#check-or-create-packaging-files).
+Prefer `[project].dependencies` as the single source of truth. Avoid
+creating `requirements.txt`. Preserve existing dynamic projects during
+setup. Use `ionbus-build dependencies` to preview the pip command.
+If the minimum is unknown, ask.
+See [setup options](README_SETUP.md#check-or-create-packaging-files).
 
 Run `check --files` to review recursive Python discovery, including
 directories without initializers. Case-insensitive `README*.md` files
@@ -218,24 +220,13 @@ assert next_version("v1.2.3", "Fix rounding #bugfix", policy=policy) == "1.2.4"
 
 ### 8. Check Conda if present
 
-See the [bootstrap recipe](conda-recipe/meta.yaml) for version lookup.
-For non-isolated consumer builds include `python >=3.11`, `setuptools >=84`,
-`wheel`, `pip` and `ionbus-build >=1.0.2.0,<2` in the host environment.
-Preserve runtime pins. Feed the selected version to recipe rendering and the Python build. For `example-tools`, a recipe can
-read the required value with `{% set version =
-environ["IONBUS_BUILD_VERSION_EXAMPLE_TOOLS"] %}`. The Python build also
-accepts Conda's `PKG_VERSION` when `PKG_NAME` matches. Keep existing release
-automation until the replacement can execute every required step.
-
-Generated recipes consume `IONBUS_BUILD_CONDA_RUN` during render and build.
-Review [mapping directives](README_SETUP.md#where-runtime-dependencies-go) and
-the separate Conda `about` fields. Set download channels explicitly with
-conda-forge first. Only set the upload account when supplied by the owner.
-
-Verify the recipe and local inputs are tracked. Production Conda builds
-use a temporary tracked export. Local `--allow-dirty` builds use the
-checkout. With 0.1.0.0 or earlier use a fresh checkout to prevent ignored
-files from entering local-path recipes.
+For pure Python packages, enable `[tool.ionbus-build.conda]`. Use
+`[tool.ionbus-build.conda_names]` for local renames or skips and
+`conda_only` for additions. Preview `ionbus-build show-recipe` and compare
+with the wheel requirements. See the [override examples](README_SETUP.md#conda-overrides).
+Use `show-recipe --compare` during migration. Preserve custom recipes
+until their outputs have been verified. Never enable both modes for a
+release. Keep conda-forge first and configure uploads separately.
 
 ## Verify a migration
 

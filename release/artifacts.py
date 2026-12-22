@@ -154,5 +154,13 @@ def verify_conda(directory: Path, config: Config, version: str) -> list[Path]:
             or path.name not in {stem + ".conda", stem + ".tar.bz2"}
         ):
             raise ArtifactError(f"Incorrect Conda identity for {path.name}")
+        if config.generated is not None and (
+            info["subdir"] != "noarch"
+            or info.get("build_number")
+            != config.generated.get("build_number", 0)
+        ):
+            raise ArtifactError(
+                f"Incorrect generated Conda build for {path.name}"
+            )
         paths.append(path)
     return paths

@@ -7,7 +7,7 @@ import sys
 
 def main() -> int:
     """Load release tools only on a supported interpreter."""
-    if sys.version_info < (3, 11):
+    if sys.version_info < (3, 11) and sys.argv[1:2] != ["dependencies"]:
         sys.stderr.write(
             "IonBus Build commands require Python 3.11 or later.\n"
         )

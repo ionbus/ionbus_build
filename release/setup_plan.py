@@ -120,10 +120,10 @@ def suggest_metadata(plan: Plan, raw: str, data: dict, conda: bool) -> None:
                 if match[1].strip() and not match[1].rstrip().endswith(",")
                 else ""
             )
-            proposed = (
-                raw[:pos] + sep + '"ionbus-build>=1.0.2.0,<2"' + raw[pos:]
-            )
-            requirements.append("ionbus-build>=1.0.2.0,<2")
+            minimum = "1.1.0.0" if conda else "1.0.2.0"
+            helper = f"ionbus-build>={minimum},<2"
+            proposed = raw[:pos] + sep + f'"{helper}"' + raw[pos:]
+            requirements.append(helper)
     if conda and "ionbus-build" not in data.get("tool", {}):
         proposed = (
             proposed.rstrip() + "\n\n[tool.ionbus-build]\n"
@@ -132,6 +132,13 @@ def suggest_metadata(plan: Plan, raw: str, data: dict, conda: bool) -> None:
         expected.setdefault("tool", {})["ionbus-build"] = {
             "conda_channels": ["conda-forge", "ionbus"]
         }
+    if conda:
+        settings = expected["tool"]["ionbus-build"]
+        if not any(
+            k in settings for k in ("conda", "conda_recipe", "conda_outputs")
+        ):
+            proposed = proposed.rstrip() + "\n\n[tool.ionbus-build.conda]\n"
+            settings["conda"] = {}
     if proposed == raw:
         return
     try:

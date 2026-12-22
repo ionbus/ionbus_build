@@ -13,7 +13,7 @@ and call the installed CLI directly.
 | --- | --- | --- |
 | `ionbus-build` | 3.9+ | Published on PyPI and Conda. Version 0.1.0.0 added `--push`. |
 | `ionbus-utils` | 3.9+ | Migrated. Existing Git callers retain the legacy API. |
-| `ionbus-fast-persist` | 3.9+ | Migrated. Runtime dependencies come from `requirements.txt`. |
+| `ionbus-fast-persist` | 3.9+ | Migrated. Runtime dependencies come from `pyproject.toml`. |
 | `ionbus-fintech` | 3.11+ | Pending migration of release checks. |
 | `ionbus-parquet-cache` | 3.9+ | Pending removal of the fixed environment. |
 | `ionbus-flapi` | 3.9+ | Pending verification of six Conda outputs. |
@@ -66,9 +66,9 @@ must not prevent creation of a missing `setup.py`, or vice versa.
 | --- | --- | --- |
 | `pyproject.toml` | Generate setuptools build requirements, project name, dynamic version and chosen dependency source. | Keep all contents. Report a fixed version, conflicting provider or missing settings and show suggested TOML edits. |
 | `setup.py` | Generate the consumer `get_version()` call and package mapping. | Preserve custom logic. Show the expected integration snippet for review without executing it. |
-| `requirements.txt` | Unless `--no-requirements-file` is supplied, create a commented starter file and configure dynamic dependencies when generating TOML. | Reuse a compatible runtime list for new TOML. Preserve any dependency source already configured in existing TOML. |
+| `requirements.txt` | Only create a separate file on explicit `--requirements-file` request. | Reuse a compatible runtime list for new TOML. Preserve any dependency source already configured in existing TOML. |
 | `.gitignore` | Create the [generated-file rules](README_SETUP.md#2-supply-the-version-to-setuptools). | List missing patterns for the user to add. |
-| `conda-recipe/meta.yaml` | Only with `--conda`, generate the scoped version lookup, build command, host requirements and import test. | Preserve the recipe, including custom paths and multiple outputs. Report missing integration settings. |
+| `conda-recipe/meta.yaml` | With `--conda`, enable temporary recipe generation in TOML. | Preserve the recipe, including custom paths and multiple outputs. Report missing integration settings. |
 
 Require a Git root. For a flat package the folder must match the import.
 Create a missing initializer in an empty repository. Generate a missing
@@ -130,11 +130,9 @@ Example excerpt from a generated `pyproject.toml` for `init --conda`:
 name = "example-tools"
 # CHECK Match the oldest supported runtime in the Conda recipe.
 requires-python = ">=3.11"
-# Git supplies the version. Add Python runtime libraries to requirements.txt.
-dynamic = ["version", "dependencies"]
-
-[tool.setuptools.dynamic]
-dependencies = {file = ["requirements.txt"]}
+# Git supplies the version. Declare runtime dependencies here.
+dynamic = ["version"]
+dependencies = ["requests>=2.31"]
 
 [tool.ionbus-build]
 # CHECK Search these channels for build dependencies. The ionbus channel
@@ -143,6 +141,8 @@ conda_channels = ["conda-forge", "ionbus"]
 # EDIT Before publishing to Anaconda.org, uncomment and replace the example
 # with your user or organization. Leave this commented for local builds.
 # anaconda_user = "your-organization"
+
+[tool.ionbus-build.conda]
 ```
 
 For new Conda configurations, use the channel order shown above. Leave
@@ -153,7 +153,6 @@ settings and respect the project's channel policy.
 | --- | --- |
 | `setup.py` | Explain the import name and source directory. Mark both `CHECK` and show the expected import. Explain why `get_version()` should stay in place. |
 | `requirements.txt` | Explain one runtime dependency per line. Give a commented example such as `# requests>=2.31`. Show Conda mapping directives. |
-| `conda-recipe/meta.yaml` | Distinguish `host` build tools from `run` runtime libraries. Mark dependency names, Python minimum and import test for review. Identify the scoped version variable as automatic. |
 | `.gitignore` | Explain why generated files affect versioning. Mark the version-file path for review and anchor `/build/` and `/dist/` at the repository root. |
 
 Print a checklist with file names and line numbers for outstanding
@@ -167,10 +166,10 @@ configuration selects an upload account without explicit input.
 For new metadata, show how a detected `requirements.txt` would be used.
 Flag pip-only directives, editable installs and ambiguous development
 lists for review. Never combine file-based and inline runtime dependencies.
-Keep an empty starter file for projects without dependencies.
+Default to inline project dependencies as the single source of truth.
 Check direct references, exact pins and likely development tools.
-Generated recipes consume `IONBUS_BUILD_CONDA_RUN` from the CLI, computed
-from runtime metadata at build time. See the [mapping rules](README_SETUP.md#where-runtime-dependencies-go).
+Temporary recipes derive dependencies directly from project metadata.
+Keep `IONBUS_BUILD_CONDA_RUN` for compatibility with external recipes. See the [mapping rules](README_SETUP.md#where-runtime-dependencies-go).
 Validate the same conversions before tagging. Preserve existing recipes,
 including manual dependency mappings. Download channels and upload
 accounts are independent.
@@ -182,7 +181,7 @@ CREATE  pyproject.toml             use requirements.txt
 CREATE  setup.py                   map example_tools to .
 KEEP    requirements.txt           existing runtime list
 REVIEW  .gitignore                 missing *.egg-info/ and dist/
-CREATE  conda-recipe/meta.yaml      review runtime dependencies
+REVIEW  pyproject.toml             preview with ionbus-build show-recipe
 ```
 
 End with the files created or skipped, required manual edits and a link

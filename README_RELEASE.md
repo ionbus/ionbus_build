@@ -126,9 +126,7 @@ ionbus-build release send --push
   must contain the generated `_version.py`. Configure `import_name` if
   the module name differs from the normalized distribution name.
 - **Conda** builds require `conda-build`. See the
-  [consumer recipe](README_SETUP.md#conda-source-files) for version lookup.
-  Include `python >=3.11`, `setuptools >=84`, `pip`, `wheel` and
-  `ionbus-build >=1.0.2.0,<2` in `host`. Set `IONBUS_BUILD_TMPDIR` to
+  [generated recipe guide](README_SETUP.md#conda-source-files). Set `IONBUS_BUILD_TMPDIR` to
   an existing directory outside the checkout for a shorter temporary
   path. The tool checks the rendered outputs, disables automatic uploads
   and saves verified files under `dist/conda/<subdir>/`. Recipes using
@@ -148,8 +146,9 @@ The default release branch is `main` on `origin`. Set `branch` and `remote`
 in `[tool.ionbus-build]` to change them. By default, builds use the
 `conda-recipe` directory and the `conda-forge` channel. Set `conda_channels`
 to list dependency sources in priority order. Set `anaconda_user` separately
-to choose the upload account. There is no default account. List all output
-names in `conda_outputs` for multi-output recipes.
+to choose the upload account. There is no default account. For generated recipes use
+`[[tool.ionbus-build.conda.outputs]]` and preview `ionbus-build show-recipe`.
+Reserve `conda_outputs` for external recipes.
 
 ## Release safeguards
 

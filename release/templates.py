@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from ..version import _key
-
 
 def metadata(
     name: str,
@@ -13,11 +11,12 @@ def metadata(
     conda: bool,
     readme: str | None,
 ) -> str:
+    minimum = "1.1.0.0" if conda else "1.0.2.0"
     content = f"""# Configure the package name and Python support here.
 # Review CHECK settings. Follow EDIT instructions for the stated task.
 #   OPTIONAL settings can stay commented out.
 [build-system]
-requires = ["setuptools>=84", "wheel", "ionbus-build>=1.0.2.0,<2"]
+requires = ["setuptools>=84", "wheel", "ionbus-build>={minimum},<2"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -64,11 +63,7 @@ include_readmes = true
 # remote = "origin"
 
 # OPTIONAL Conda settings. No upload account is set by default.
-# conda_recipe = "conda-recipe"
-# List every output for a multi-output recipe.
 """
-    prefix = "" if conda and name.lower() != name else "# "
-    content += f'{prefix}conda_outputs = ["{name.lower()}"]\n'
     if conda:
         content += """# CHECK These channels supply build dependencies.
 conda_channels = ["conda-forge", "ionbus"]
@@ -88,6 +83,22 @@ conda_channels = ["conda-forge", "ionbus"]
 # marker_matching = "exact"  # or "prefix"
 # unknown_markers = "raise"  # or "ignore"
 # ignore_issue_references = true  # Ignore issue numbers like #123.
+"""
+    if conda:
+        content += """
+# OPTIONAL Override Python to Conda names or skip a dependency.
+# [tool.ionbus-build.conda_names]
+# my-package = "my-conda-package"
+# pip-only-package = false
+
+# Generate the recipe outside the checkout. Preview with show-recipe.
+[tool.ionbus-build.conda]
+# source = "checkout"
+# build_number = 0
+# conda_only = ["git"]  # Extra runtime packages, using Conda names.
+# check_version = true
+# test_commands = ["python -m unittest discover -s tests"]
+# test_source_files = ["tests/*.py"]
 """
     return content
 
@@ -151,51 +162,4 @@ REQUIREMENTS = """# Add one runtime library per line. Commit even if empty.
 # Example of a Conda-only line (remove the first comment marker)
 # # conda-only: another-package>=2
 # Keep development and build tools separate.
-"""
-
-
-def recipe(name: str, module: str, python: str) -> str:
-    return f"""# Build a pure Python package. Review dependencies first.
-# Review CHECK values. The CLI supplies run dependencies at build time.
-# The release CLI sets the version automatically for this distribution.
-{{% set version = environ["IONBUS_BUILD_VERSION_{_key(name)}"] %}}
-package:
-  name: {name.lower()}
-  version: "{{{{ version }}}}"
-
-source:
-  path: ..
-
-build:
-  number: 0
-  noarch: python
-  script: python -m pip install . --no-deps --no-build-isolation
-
-requirements:
-  # Tools installed while building the package.
-  host:
-    - python >=3.11
-    - pip
-    - setuptools >=84
-    - wheel
-    - ionbus-build >=1.0.2.0,<2
-  # Libraries installed for users. Check Conda names and constraints.
-  run:
-    # CHECK Match the runtime Python support in pyproject.toml.
-    - python {python}
-{{% for dep in environ["IONBUS_BUILD_CONDA_RUN"].split("|") if dep %}}
-    - {{{{ dep }}}}
-{{% endfor %}}
-
-test:
-  imports:
-    # CHECK This is the Python import name, not the distribution name.
-    - {module}
-
-about:
-  # EDIT Describe the package for Conda users.
-  summary: "Python package {name}"
-  # OPTIONAL Supply your project URL and license identifier.
-  # home: https://example.org/project
-  # license: MIT
 """

@@ -49,7 +49,7 @@ def _parser() -> argparse.ArgumentParser:
         setup.add_argument(
             "--requirements-file",
             action=argparse.BooleanOptionalAction,
-            help="Use requirements.txt by default for new metadata",
+            help="Use requirements.txt instead of inline project dependencies",
         )
         setup.add_argument(
             "--files",
@@ -67,6 +67,35 @@ def _parser() -> argparse.ArgumentParser:
                 action="store_true",
                 help="Show the plan without writing",
             )
+    deps = sub.add_parser(
+        "dependencies",
+        allow_abbrev=False,
+        help="Print or install runtime dependencies without the project.",
+    )
+    deps.add_argument(
+        "--extra",
+        action="append",
+        default=[],
+        help="Include an optional group (repeatable)",
+    )
+    deps.add_argument(
+        "--format", choices=("pip", "requirements", "conda"), default="pip"
+    )
+    deps.add_argument(
+        "--install",
+        action="store_true",
+        help="Install with this interpreter's pip",
+    )
+    preview = sub.add_parser(
+        "show-recipe",
+        allow_abbrev=False,
+        help="Preview a generated Conda recipe.",
+    )
+    preview.add_argument(
+        "--compare",
+        action="store_true",
+        help="Diff against an existing recipe without changing it",
+    )
     cmd = sub.add_parser(
         "release",
         allow_abbrev=False,
@@ -194,15 +223,30 @@ def _artifacts(
             from .dependencies import RUN_KEY, runtime
 
             recipe = config.root / config.recipe / "meta.yaml"
-            if RUN_KEY in recipe.read_text(encoding="utf-8"):
+            if config.generated is not None:
+                from .recipes import generate
+
+                model = generate(config, version)
+                for note in model.notes:
+                    print("Conda", note)
+                if config.generated.get("source") == "sdist" and not pip:
+                    from .artifacts import verify_python
+
+                    verify_python(config, version, config.root / "dist")
+            elif RUN_KEY in recipe.read_text(encoding="utf-8"):
                 print("Conda runtime:", runtime(config.root))
         if find_spec("conda_package_streaming") is None:
             errors.append("Missing conda-package-streaming for verification")
         directory = "dist/conda-local" if args.allow_dirty else "dist/conda"
         if building:
+            recipe_arg = (
+                "<generated>"
+                if config.generated is not None
+                else shlex.quote(str(config.recipe))
+            )
             channels = " ".join(f"-c {name}" for name in config.channels)
             commands.append(
-                f"conda-build {shlex.quote(str(config.recipe))} {channels} "
+                f"conda-build {recipe_arg} {channels} "
                 "--croot <temporary> --no-anaconda-upload"
             )
             if not shutil.which("conda-build"):
@@ -256,9 +300,7 @@ def _release(config: Config, args: argparse.Namespace) -> int:
         raise ConfigurationError(
             "--allow-dirty requires build-conda without --tag"
         )
-    steps = Steps.select(
-        args.mode, (root / config.recipe / "meta.yaml").is_file()
-    )
+    steps = Steps.select(args.mode, config.has_conda)
     sending = steps.sending
     if args.push and not sending:
         raise ConfigurationError("--push requires all or a send mode")
@@ -403,6 +445,15 @@ def run(argv: list[str]) -> int:
 
         return run_setup(Path.cwd(), args)
     try:
+        if args.command == "dependencies":
+            from .dependencies import command
+
+            return command(Path.cwd(), args)
+        if args.command == "show-recipe":
+            from .recipes import show
+
+            show(load_config(Path.cwd(), compare=args.compare), args.compare)
+            return 0
         return _release(load_config(Path.cwd()), args)
     except ModuleNotFoundError as exc:
         if exc.name not in {"packaging", "build", "twine"}:

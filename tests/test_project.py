@@ -14,6 +14,7 @@ from conftest import git
 from ionbus_build.release.cli import run
 from ionbus_build.release.config import load_config
 from ionbus_build.release.dependencies import CONDA_NAMES, runtime
+from ionbus_build.release.recipes import generate
 from ionbus_build.release.setup_plan import Plan
 
 INIT = ["init", "--requires-python", ">=3.9"]
@@ -58,8 +59,9 @@ def test_read_only_then_repeat(
     assert cfg.account is None
     assert cfg.channels == ("conda-forge", "ionbus")
     assert "setuptools>=84" in (flat / "pyproject.toml").read_text()
-    recipe = (flat / "conda-recipe/meta.yaml").read_text()
-    assert "IONBUS_BUILD_VERSION_TINY_TOOLS" in recipe
+    assert not (flat / "conda-recipe").exists()
+    recipe = generate(cfg).text
+    assert "VERSION_PLACEHOLDER" in recipe
     host, runtime_deps = recipe.split("  run:", 1)
     assert "python >=3.11" in host and "setuptools >=84" in host
     assert "python >=3.9" in runtime_deps and "setuptools" not in runtime_deps
@@ -167,7 +169,7 @@ def test_review_conda_dependencies(flat: Path, inline: bool) -> None:
     assert run(["check"]) == 0
     assert runtime(flat) == ["requests >=2.31"]
     recipe = flat / "conda-recipe/meta.yaml"
-    assert "IONBUS_BUILD_CONDA_RUN" in recipe.read_text()
+    assert not recipe.exists()
     if not inline:
         (flat / "requirements.txt").write_text(
             "duckdb>=1.0\nfoo  # conda: bar\nbaz  # conda: skip\n"
@@ -317,7 +319,7 @@ def test_proposed_edits_are_read_only(
     assert "+++ b/pyproject.toml" in diff
     assert "check dependency channels" in diff
     assert "+/build/" in diff
-    assert "+++ b/conda-recipe/meta.yaml" in diff
+    assert "+[tool.ionbus-build.conda]" in diff
     assert snapshot(flat) == before
 
 
@@ -328,9 +330,32 @@ def test_existing_project_name_wins(flat: Path) -> None:
     assert '"real_project", "."' in (flat / "setup.py").read_text()
 
 
-def test_never_assume_conda_host_from_runtime(flat: Path) -> None:
-    assert run([*INIT, "--conda"]) == 0
+def legacy_recipe(flat: Path) -> Path:
+    assert run(INIT) == 0
     recipe = flat / "conda-recipe/meta.yaml"
+    recipe.parent.mkdir()
+    recipe.write_text(
+        """{% set version = environ["IONBUS_BUILD_VERSION_TINY_TOOLS"] %}
+requirements:
+  host:
+    - ionbus-build >=1.0.2.0,<2
+  run:
+    - python >=3.9
+{% for dep in environ["IONBUS_BUILD_CONDA_RUN"].split("|") if dep %}
+    - {{ dep }}
+{% endfor %}
+test:
+  imports:
+    - tiny_tools
+"""
+    )
+    with (flat / "pyproject.toml").open("a") as stream:
+        stream.write('conda_channels = ["conda-forge", "ionbus"]\n')
+    return recipe
+
+
+def test_never_assume_conda_host_from_runtime(flat: Path) -> None:
+    recipe = legacy_recipe(flat)
     recipe.write_text(
         recipe.read_text().replace("    - ionbus-build >=1.0.2.0,<2", "")
         + "    # ionbus-build\n"
@@ -387,7 +412,7 @@ def test_empty_package(
         line.strip() for line in out.splitlines() if "pyproject.toml:" in line
     ]
     assert 'readme = "README.md"' in (flat / "pyproject.toml").read_text()
-    assert (flat / "requirements.txt").exists()
+    assert not (flat / "requirements.txt").exists()
     assert (flat / "_version.py").exists()
     (flat / "_version.py").unlink()
     subprocess.run(
@@ -408,7 +433,7 @@ def test_tracking(flat: Path, capsys: pytest.CaptureFixture[str]) -> None:
     excludes.write_text("*.txt\n*.egg-info/\n_version.py\n")
     git(flat, "config", "core.excludesFile", str(excludes))
     (flat / ".gitignore").write_text("**/__pycache__\nbuild\ndist/\n")
-    assert run(INIT) == 1
+    assert run([*INIT, "--requirements-file"]) == 1
     git(flat, "add", ".")
     assert run(["check"]) == 1
     out = capsys.readouterr().out
@@ -445,7 +470,7 @@ def test_preview_and_dependency_warnings(
 
 def test_unsupported_mapping(flat: Path) -> None:
     (flat / "requirements.txt").write_text(
-        'backport; python_version < "3.11"\n'
+        'backport; sys_platform == "win32"\n'
     )
     assert run([*INIT, "--conda"]) == 1
     with pytest.raises(ValueError, match="unsupported Conda"):
@@ -467,7 +492,7 @@ def test_preview_separates_planned_files(
     (flat / "existing.py").touch()
     assert run(["check", "--files", "--requires-python", ">=3.9"]) == 1
     lines = capsys.readouterr().out.splitlines()
-    assert "CREATE requirements.txt" in lines
+    assert "CREATE requirements.txt" not in lines
     assert "CREATE setup.py" in lines
     assert "NOTE FILE tiny_tools/__init__.py (package, planned)" in lines
     assert [line for line in lines if "Track for a fresh clone" in line] == [
@@ -505,9 +530,8 @@ def test_shared_conda_names(
     (flat / "requirements.txt").write_text(
         "sample>=1\n# conda-only: other>=2\n"
     )
-    assert run([*INIT, "--conda"]) == 0
+    recipe = legacy_recipe(flat)
     assert runtime(flat) == ["python-sample >=1", "other >=2"]
-    recipe = flat / "conda-recipe/meta.yaml"
     raw = recipe.read_text()
     recipe.write_text(
         raw[: raw.index("{% for dep")]
@@ -645,7 +669,7 @@ def test_optional_settings_example(flat: Path, conda: bool) -> None:
     settings = [
         line.removeprefix("# ")
         for line in lines
-        if " = " in line or line.startswith("# [tool.")
+        if " = " in line or line.startswith(("# [tool.", "[tool."))
     ]
     assert "[tool.ionbus-build.version]" in settings
     assert all(

@@ -35,6 +35,15 @@ class Config:
     outputs: tuple[str, ...]
     remote: str
     branch: str
+    generated: dict[str, Any] | None
+    mappings: dict[str, str | bool]
+
+    @property
+    def has_conda(self) -> bool:
+        return (
+            self.generated is not None
+            or (self.root / self.recipe / "meta.yaml").is_file()
+        )
 
 
 def _table(value: Any, section: str, keys: set[str]) -> dict[str, Any]:
@@ -96,7 +105,7 @@ def _policy(value: Any) -> VersionPolicy:
         raise ConfigurationError(str(exc)) from exc
 
 
-def load_config(root: Path) -> Config:
+def load_config(root: Path, *, compare: bool = False) -> Config:
     """Load one project. The upload account must be set explicitly."""
     if sys.version_info < (3, 11):
         raise RuntimeError(
@@ -129,6 +138,8 @@ def load_config(root: Path) -> Config:
             "version",
             "import_name",
             "conda_recipe",
+            "conda",
+            "conda_names",
             "conda_channels",
             "anaconda_user",
             "conda_outputs",
@@ -159,6 +170,23 @@ def load_config(root: Path) -> Config:
         _NAME.fullmatch(part) for part in branch.split("/")
     ):
         raise ConfigurationError("Invalid branch")
+    from .dependencies import mappings
+
+    generated = cfg.get("conda")
+    outputs = _names(cfg.get("conda_outputs", [name]), "conda_outputs")
+    if "conda" in cfg:
+        from .recipes import output_names
+
+        if not compare and (
+            "conda_recipe" in cfg
+            or "conda_outputs" in cfg
+            or (root / recipe / "meta.yaml").exists()
+        ):
+            raise ConfigurationError(
+                "Generated Conda settings conflict with an external recipe "
+                "or conda_outputs. Review with show-recipe --compare."
+            )
+        outputs = output_names(name, cfg["conda"])
     return Config(
         root,
         name,
@@ -167,7 +195,9 @@ def load_config(root: Path) -> Config:
         Path(recipe),
         _names(channels, "conda_channels"),
         _name(account, "anaconda_user") if account is not None else None,
-        _names(cfg.get("conda_outputs", [name]), "conda_outputs"),
+        outputs,
         _name(cfg.get("remote", "origin"), "remote"),
         branch,
+        generated,
+        mappings(cfg.get("conda_names", {})),
     )

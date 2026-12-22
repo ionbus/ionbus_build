@@ -111,7 +111,10 @@ def dependencies(
         raise ConfigurationError(
             f"{TOML}: configure dynamic dependencies from {REQ} first"
         )
-    if new and requested is not False:
+    if new and (
+        requested is True
+        or (requested is None and read(plan.root, REQ) is not None)
+    ):
         files = [REQ]
     available = []
     for name in files:
@@ -381,7 +384,13 @@ def plan_project(root: Path, args: argparse.Namespace) -> Plan:
     recipe_file = (
         (safe_path(root, recipe) / "meta.yaml").relative_to(root).as_posix()
     )
-    conda = args.conda or safe_path(root, recipe_file).exists()
+    external = safe_path(root, recipe_file).exists()
+    conda = (
+        args.conda
+        or external
+        or "conda" in settings
+        or "conda_recipe" in settings
+    )
     config = load_config(root) if raw is not None and existing_name else None
     uses_file, deps = dependencies(
         plan, data, raw is None, args.requirements_file
@@ -408,7 +417,12 @@ def plan_project(root: Path, args: argparse.Namespace) -> Plan:
             plan.add(
                 TOML,
                 templates.metadata(
-                    name, module, python, uses_file, conda, readme
+                    name,
+                    module,
+                    python,
+                    uses_file,
+                    conda and not external,
+                    readme,
                 ),
             )
     else:
@@ -423,7 +437,7 @@ def plan_project(root: Path, args: argparse.Namespace) -> Plan:
         if args.diff and not bootstrap:
             from .setup_plan import suggest_metadata
 
-            suggest_metadata(plan, raw, data, conda)
+            suggest_metadata(plan, raw, data, conda and not external)
     if setup is None:
         if "version" in project or any(
             k in table(data, "tool")
@@ -438,16 +452,33 @@ def plan_project(root: Path, args: argparse.Namespace) -> Plan:
         plan.keep.append("setup.py")
         check_setup(plan, setup, version_file)
     if conda:
-        plan_recipe(
-            plan,
-            recipe_file,
-            name,
-            module,
-            python,
-            deps,
-            setup or "",
-            bootstrap,
-        )
+        if config and config.generated is not None:
+            from .recipes import generate
+
+            try:
+                model = generate(config)
+                plan.notes.extend(model.notes)
+                plan.keep.extend(
+                    path.relative_to(root).as_posix()
+                    for path in model.files.values()
+                )
+            except ConfigurationError as exc:
+                plan.review.append(str(exc))
+        else:
+            if raw is not None and not external:
+                plan.review.append(
+                    "Add [tool.ionbus-build.conda] for a generated recipe or supply the configured recipe"
+                )
+            plan_recipe(
+                plan,
+                recipe_file,
+                name,
+                module,
+                python,
+                deps,
+                setup or "",
+                bootstrap,
+            )
         if (
             raw is not None
             and not bootstrap

@@ -58,7 +58,7 @@ requested destinations.
 Use the installed `ionbus-build` command from the consuming repository
 root in a Python 3.11+ release environment. Check `ionbus-build release --help`,
 the working tree, branch, current tag and latest commit subject. For a
-clean, pushed release commit with a previous reachable tag, preview with
+clean, committed release with a previous reachable tag, preview with
 
 ```bash
 ionbus-build release all --tag --push --dry-run
@@ -321,7 +321,9 @@ Check the reported Anaconda.org login and target account. Confirmed
 uploads go to Conda first and then PyPI. If execution stops, check the
 services before retrying any file. Tags stay local by default.
 The maintainer can add `--push` to `all` or
-the final `send`, `send-pip` or `send-conda` step. Preview with the same
+the `send`, `send-pip` or `send-conda` step. This updates the branch before
+publication and pushes only the release tag after all uploads succeed.
+A failed upload can leave the branch updated. Preview with the same
 flags and `--dry-run`. If the push fails after publication, check the
 remote and give the maintainer the printed Git command for recovery.
 

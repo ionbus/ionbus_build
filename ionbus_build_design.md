@@ -798,7 +798,7 @@ ionbus-build release all --tag --dry-run
 
 ### Remote and credential preflight
 
-Local builds can run offline. Before any publishing mode (`all`, `send`,
+Local builds can run offline. Without `--push`, before any publishing mode (`all`, `send`,
 `send-pip` or `send-conda`), verify that the release commit is reachable
 from the current remote release branch. Default to `origin/main`. Query
 the remote for the current tip and verify ancestry against that commit.
@@ -820,7 +820,13 @@ Maintain the shared release instructions in
 [Build and publish](README.md#build-and-publish). Migrated repositories
 link there and document their own prerequisites locally.
 
-Accept `--push` only with `all` or a send mode. After all requested uploads
+Accept `--push` only with `all` or a send mode. Reject `--allow-unpushed`
+in combination with it. Check the live branch and tags during preflight
+and again after verifying artifacts and credentials. When needed, push
+the exact release commit to the current branch by full refspec with
+`--no-follow-tags`. Allow branch creation or fast-forward only. Verify
+remote reachability before every upload. On upload failure leave the
+branch in place and skip the tag push. After all requested uploads
 succeed, recheck HEAD, the local tag and remote state. Push just the
 release tag with a fully qualified refspec and `--no-follow-tags`.
 A dry run only prints the plan. If pushing fails, return a failure status
@@ -949,7 +955,7 @@ environments. Keep the release dependencies in the
 [Conda recipe](conda-recipe/meta.yaml) and recommend `ionbus-build-release`
 in the [Quick start](README.md#quick-start). Omit version ranges from installation
 commands. Declare `ionbus-build>=1.0,<2` for generated consumer builds.
-The `--push` flag requires version 0.1.0.0 or later. The pip alternative
+Versions 0.1.0.0 through 1.0.0.0 push only the tag. The pip alternative
 uses the `release` extra.
 
 Installing `ionbus-utils` must automatically install the base

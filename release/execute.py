@@ -10,7 +10,13 @@ from ..tags import IonBusBuildError
 from .artifacts import verify_conda, verify_python
 from .builds import build_conda, build_python
 from .config import Config
-from .git import ReleaseTag, check_checkout, create_tag, verify_remote
+from .git import (
+    ReleaseTag,
+    check_checkout,
+    create_tag,
+    push_branch,
+    verify_remote,
+)
 from .publish import check_twine, publish
 
 
@@ -49,6 +55,7 @@ def execute(
     allow_unpushed: bool,
     frontend: bool,
     twine: bool,
+    push: bool = False,
 ) -> None:
     version = plan.version
     dist = config.root / "dist"
@@ -89,8 +96,16 @@ def execute(
         if conda:
             verify_conda(dist / "conda", config, version)
 
+        branch_pending = push
+
         def recheck() -> None:
+            nonlocal branch_pending
             check()
+            # publish() calls us after credential checks, before each upload.
+            if branch_pending:
+                push_branch(config, plan, branch)
+                branch_pending = False
+                check()
             verify_remote(
                 config,
                 plan.commit,

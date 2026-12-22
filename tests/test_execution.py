@@ -406,3 +406,104 @@ def test_no_push_on_build(project: Path) -> None:
     with patch("ionbus_build.release.execute.execute") as execute:
         assert run(["release", "build", "--push"]) == 1
         execute.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "scenario",
+    [
+        "send",
+        "all",
+        "branch_error",
+        "upload_error",
+        "diverged",
+        "unchanged",
+        "missing",
+        "tag_error",
+        "unconfirmed",
+        "conflict",
+    ],
+)
+def test_branch_before_publication(
+    project: Path, scenario: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Exercise ordering without invoking git push or upload clients."""
+    from subprocess import CompletedProcess
+
+    from ionbus_build.release.config import Config
+
+    parent = git(project, "rev-parse", "HEAD")
+    git(project, "commit", "--allow-empty", "-qm", "change #inc")
+    commit = git(project, "rev-parse", "HEAD")
+    building = scenario == "all"
+    if not building:
+        git(project, "tag", "1.0.1")
+    python_files(project)
+    files = artifacts.verify_python(
+        load_config(project), "1.0.1", project / "dist"
+    )
+    events = []
+    tip = {"missing": "", "unchanged": commit}.get(scenario, parent)
+
+    def remote(config: Config, *args: str) -> CompletedProcess[str]:
+        nonlocal tip
+        output = ""
+        code = 0
+        if args[0] == "ls-remote":
+            output = f"{tip}\trefs/heads/main\n" if tip else ""
+            if scenario == "conflict":
+                output += f"{parent}\trefs/tags/1.0.1\n"
+        elif args[0] == "merge-base":
+            assert args[1] == "--is-ancestor"
+            code = int(scenario == "diverged" or args[2:] == (commit, parent))
+        elif args[0] == "push":
+            assert args[1:3] == ("--no-follow-tags", "origin")
+            if args[3] == f"{commit}:refs/heads/main":
+                events.append("branch")
+                code = int(scenario == "branch_error")
+                if not code and scenario != "unconfirmed":
+                    tip = commit
+            else:
+                assert args[3] == "refs/tags/1.0.1:refs/tags/1.0.1"
+                events.append("tag")
+                code = int(scenario == "tag_error")
+        else:
+            pytest.fail(f"Unexpected remote command {args}")
+        return CompletedProcess(args, code, output, "")
+
+    def client(cmd: list[str], **kwargs: object) -> str:
+        if "upload" in cmd:
+            assert tip == commit
+            events.append("upload")
+            if scenario == "upload_error":
+                raise IonBusBuildError("upload failed")
+        return ""
+
+    args = ["release", "all", "--tag"] if building else ["release", "send"]
+    with (
+        patch("ionbus_build.release.git._remote_git", remote),
+        patch(
+            "ionbus_build.release.execute.build_python", return_value=files
+        ),
+        patch.object(publish, "_quiet", client),
+    ):
+        assert run([*args, "--push", "--allow-unpushed", "--dry-run"]) == 1
+        if scenario == "send":
+            assert run([*args, "--dry-run"]) == 1
+        blocked = scenario in {"diverged", "conflict"}
+        assert run([*args, "--push", "--dry-run"]) == int(blocked)
+        assert not events
+        out = capsys.readouterr().out
+        if not blocked and scenario != "unchanged":
+            assert f"{commit}:refs/heads/main" in out
+        assert run([*args, "--push"]) == int(
+            scenario not in {"all", "send", "missing", "unchanged"}
+        )
+    if blocked:
+        assert not events
+    elif scenario in {"branch_error", "unconfirmed"}:
+        assert events == ["branch"]
+    elif scenario == "upload_error":
+        assert events == ["branch", "upload"]
+    else:
+        branch = [] if scenario == "unchanged" else ["branch"]
+        assert events == [*branch, "upload", "upload", "tag"]

@@ -147,18 +147,10 @@ def _check_remote_tags(
         )
 
 
-def verify_remote(
-    config: Config,
-    commit: str,
-    *,
-    plan: ReleaseTag | None = None,
-    branch: str | None = None,
-    allow_unpushed: bool = False,
-) -> str:
-    """Check live tag collisions even when branch reachability is waived."""
-    branch = config.branch if branch is None else branch
-    if not branch and not allow_unpushed:
-        raise GitCommandError("Detached HEAD has no remote branch to verify")
+def _remote_tip(
+    config: Config, branch: str, plan: ReleaseTag | None
+) -> str | None:
+    """Check tag conflicts and read the live tip without fetching."""
     target = f"{config.remote}/{branch}"
     ref = f"refs/heads/{branch}"
     result = _remote_git(
@@ -180,11 +172,68 @@ def verify_remote(
         refs[name] = oid
     if plan:
         _check_remote_tags(config, refs, plan)
+    return refs.get(ref)
+
+
+def branch_push_args(
+    config: Config, plan: ReleaseTag, branch: str
+) -> tuple[str, ...]:
+    """Pin the source to the verified commit and update only its branch."""
+    if not branch:
+        raise GitCommandError("Cannot push from detached HEAD")
+    tip = _remote_tip(config, branch, plan)
+    if tip == plan.commit:
+        return ()
+    if tip:
+        check = _remote_git(
+            config, "merge-base", "--is-ancestor", tip, plan.commit
+        )
+        if check.returncode == 1:
+            raise GitCommandError(
+                f"Cannot fast-forward {config.remote}/{branch}. "
+                "Reconcile the branch before publishing."
+            )
+        if check.returncode:
+            raise GitCommandError(f"Fetch {config.remote}/{branch} and retry")
+    return (
+        "push",
+        "--no-follow-tags",
+        config.remote,
+        f"{plan.commit}:refs/heads/{branch}",
+    )
+
+
+def push_branch(config: Config, plan: ReleaseTag, branch: str) -> None:
+    """Replan after the build. Git rejects a concurrent non-fast-forward."""
+    args = branch_push_args(config, plan, branch)
+    if args:
+        check_checkout(config, plan, branch, False)
+        if _remote_git(config, *args).returncode:
+            raise GitCommandError(
+                f"Could not push {config.remote}/{branch}. "
+                "No packages uploaded. Check the remote and retry."
+            )
+        print(f"Pushed {plan.commit[:12]} to {config.remote}/{branch}")
+
+
+def verify_remote(
+    config: Config,
+    commit: str,
+    *,
+    plan: ReleaseTag | None = None,
+    branch: str | None = None,
+    allow_unpushed: bool = False,
+) -> str:
+    """Check live tag collisions even when branch reachability is waived."""
+    branch = config.branch if branch is None else branch
+    if not branch and not allow_unpushed:
+        raise GitCommandError("Detached HEAD has no remote branch to verify")
+    target = f"{config.remote}/{branch}"
+    tip = _remote_tip(config, branch, plan)
     if allow_unpushed:
         return "Remote tags checked. Branch ancestry bypassed."
-    if ref not in refs:
+    if not tip:
         raise GitCommandError(f"Cannot verify live branch {target}")
-    tip = refs[ref]
     check = _remote_git(config, "merge-base", "--is-ancestor", commit, tip)
     if check.returncode == 1:
         raise GitCommandError(f"HEAD is not reachable from {target}")

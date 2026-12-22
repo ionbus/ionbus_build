@@ -125,7 +125,8 @@ Release automation requires Python 3.11+. Version 0.1.0.0 added `--push`.
 Run `ionbus-build release build --tag --dry-run` to preview a release.
 Omit `--dry-run` to create the local tag and build packages. The separate
 `send` command publishes verified files. Add `--push` to `send` or `all`
-to push the release tag only after all requested uploads succeed.
+to push the release branch before uploading and the release tag after all
+requested uploads succeed. Versions through 1.0.0.0 only push the tag.
 When a Conda recipe exists, `all` includes Conda. Use `build-pip` and
 `send-pip` for a PyPI-only release.
 

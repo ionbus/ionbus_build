@@ -86,7 +86,7 @@ def _parser() -> argparse.ArgumentParser:
     cmd.add_argument(
         "--push",
         action="store_true",
-        help="Push only the release tag after all requested uploads succeed",
+        help="Push the branch before uploads and the release tag after success",
     )
     cmd.add_argument(
         "--version",
@@ -241,7 +241,13 @@ def _artifacts(
 
 def _release(config: Config, args: argparse.Namespace) -> int:
     from .execute import Steps, execute
-    from .git import plan_tag, push_command, push_tag, verify_remote
+    from .git import (
+        branch_push_args,
+        plan_tag,
+        push_command,
+        push_tag,
+        verify_remote,
+    )
 
     root = config.root
     if Path(_git(root, "rev-parse", "--show-toplevel")).resolve() != root:
@@ -256,6 +262,8 @@ def _release(config: Config, args: argparse.Namespace) -> int:
     sending = steps.sending
     if args.push and not sending:
         raise ConfigurationError("--push requires all or a send mode")
+    if args.push and args.allow_unpushed:
+        raise ConfigurationError("--push conflicts with --allow-unpushed")
     errors = []
     prefix = os.environ.get("VIRTUAL_ENV") or os.environ.get("CONDA_PREFIX")
     print(
@@ -329,14 +337,22 @@ def _release(config: Config, args: argparse.Namespace) -> int:
         if args.allow_unpushed:
             print("WARNING: remote ancestry bypassed (--allow-unpushed)")
         try:
-            status = verify_remote(
-                config,
-                commit,
-                plan=tag,
-                branch=branch if args.any_branch else config.branch,
-                allow_unpushed=args.allow_unpushed,
-            )
-            print(f"Remote: {status}")
+            if args.push and tag:
+                push = branch_push_args(config, tag, branch)
+                if push:
+                    command = shlex.join(["git", *push])
+                    print(f"Planned before publication: {command}")
+                else:
+                    print(f"Remote: {config.remote}/{branch} is up to date")
+            else:
+                status = verify_remote(
+                    config,
+                    commit,
+                    plan=tag,
+                    branch=branch if args.any_branch else config.branch,
+                    allow_unpushed=args.allow_unpushed,
+                )
+                print(f"Remote: {status}")
         except IonBusBuildError as exc:
             errors.append(str(exc))
     else:
@@ -371,6 +387,7 @@ def _release(config: Config, args: argparse.Namespace) -> int:
         allow_unpushed=args.allow_unpushed,
         frontend=frontend,
         twine=twine,
+        push=args.push,
     )
     if args.push:
         push_tag(config, tag, branch, allow_unpushed=args.allow_unpushed)

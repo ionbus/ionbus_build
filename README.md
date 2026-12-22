@@ -48,7 +48,7 @@ All three provide the `ionbus-build` command. Only the Conda release
 package installs both sets of publishing tools.
 
 **2. Preview the release.** Start on a clean `main` with the release
-commit already pushed. The CLI calculates the next version from the
+changes committed. The CLI calculates the next version from the
 previous tag and the latest commit subject, such as `Improve caching #minor`.
 
 ```bash
@@ -59,8 +59,8 @@ Check the proposed version, files and destinations. The preview leaves
 Git and the package registries unchanged.
 
 **3. Publish when ready.** This creates a local tag, builds and verifies
-the packages, publishes to Conda when configured and then to PyPI, and
-pushes only the release tag after all requested uploads succeed.
+the packages, pushes the branch if needed, publishes to Conda when
+configured and then to PyPI, and finally pushes the release tag.
 
 ```bash
 ionbus-build release all --tag --push
@@ -542,20 +542,25 @@ verification. A blocked check returns a nonzero status.
 ## Build and publish
 
 Follow the [Quick start](#quick-start) to preview and publish a release.
-Push the release commit first. `--tag` creates an annotated local tag.
-`--push` sends only that tag to the configured remote after every requested
-upload succeeds. It never updates a branch.
+`--tag` creates an annotated local tag. With `--push`, the CLI checks
+artifacts and credentials, then pushes the verified commit to the
+same-named branch on the configured remote before uploading. It skips
+an up-to-date branch, can create a missing branch and refuses a
+non-fast-forward update. It verifies the remote before each upload.
+Only after all uploads succeed does it push the release tag.
 
-`--push` requires IonBus Build 0.1.0.0 or later. Without it, the CLI
-prints a manual Git command after publication.
+Without `--push`, the release commit normally must already be on the
+remote branch. The CLI prints a manual tag command after publication.
+Versions through 1.0.0.0 support only the tag portion of `--push`.
 
 If HEAD already has the release tag, omit `--tag`. Use `all --push` to
 build and publish or `send --push` to publish existing artifacts.
 Single-destination modes `send-pip` and `send-conda` also accept `--push`.
-Use it on the last step if publishing separately. Build-only modes
+Use `send --push` for both destinations together. Build-only modes
 reject `--push`.
 
-If an upload fails, the CLI skips the push. If publication succeeds but
+If the branch push fails, no package is uploaded. If an upload fails,
+the branch stays updated and the tag stays local. If publication succeeds but
 the push fails, check the remote and retry only the printed Git command.
 Do not repeat the uploads.
 
@@ -564,8 +569,8 @@ from publishing so you can inspect the files before the upload.
 
 ```bash
 ionbus-build release build --tag
-ionbus-build release send --dry-run
-ionbus-build release send
+ionbus-build release send --push --dry-run
+ionbus-build release send --push
 ```
 
 - **Build** creates the requested local tag and saves verified files in
@@ -665,7 +670,8 @@ because ignored files can enter recipes that use `path: ..`.
 - With a configured prefix such as `v`, both `--version 1.2.3` and
   `--version v1.2.3` plan the tag `v1.2.3`.
 - `--any-branch` checks the current branch against its namesake on the
-  configured remote. `--allow-unpushed` waives ancestry verification only.
+  configured remote. `--allow-unpushed` waives ancestry verification only
+  and cannot be combined with `--push`.
   Publishing previews still require a live remote tag check.
 - A matching published Git tag is accepted only when reusing the same
   tag on the same commit. Equivalent spellings block a new release.

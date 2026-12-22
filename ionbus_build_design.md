@@ -1084,6 +1084,16 @@ migration of Utils and Fast Persist. The remaining integrations are:
    checks, remove the fixed environment and use `"unknown"` when an
    unbuilt checkout has no generated version.
 
+## To-do
+
+- [ ] Support optional Conda `noarch: python` variants for a single package
+  name and version. Build both with Python 3.11+ and setuptools 84+.
+  Use distinct build strings so Conda can select `legacy_0` for Python
+  3.9–3.10 with backports and `modern_0` for Python 3.11+ without them.
+  Validate every expected variant before uploading, rejecting missing,
+  duplicate or unexpected builds. Test installation on both sides of the
+  boundary. Keep one PyPI wheel with conditional dependencies.
+
 ## Publication metadata
 
 Use the MIT license. Include the license and README in distributions.

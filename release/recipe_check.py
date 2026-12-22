@@ -1,0 +1,92 @@
+"""Conservative static checks for Conda recipes. Never execute Jinja."""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+from ..version import _key
+from . import templates
+from .config import ConfigurationError
+from .setup_plan import Plan, read
+
+PYTHON_RANGE = re.compile(r">=\d+\.\d+(?:\.\d+)?(?:, *<\d+(?:\.\d+){0,2})?")
+
+
+def compiled(root: Path, setup: str) -> bool:
+    if re.search(r"\b(ext_modules|cythonize|Extension)\b", setup):
+        return True
+    for extension in ("*.pyx", "*.c", "*.cpp", "*.cxx", "*.so", "*.pyd"):
+        for path in root.rglob(extension):
+            parts = path.relative_to(root).parts
+            if parts[0] not in {"build", "dist"} and not any(
+                p.startswith(".") for p in parts
+            ):
+                return True
+    return False
+
+
+def plan_recipe(
+    plan: Plan,
+    path: str,
+    name: str,
+    module: str,
+    python: str | None,
+    deps: list[str],
+    setup: str,
+    bootstrap: bool,
+) -> None:
+    existing = read(plan.root, path)
+    if existing is None:
+        if compiled(plan.root, setup):
+            raise ConfigurationError(
+                "Native sources detected. Supply a platform-specific recipe manually."
+            )
+        if not python or not PYTHON_RANGE.fullmatch(python):
+            raise ConfigurationError(
+                'A supported Python range is required to generate a recipe. Set --requires-python ">=3.9" or review the recipe manually.'
+            )
+        if path != "conda-recipe/meta.yaml":
+            raise ConfigurationError(
+                "Review the source path and create the custom recipe manually."
+            )
+        plan.add(
+            path,
+            templates.recipe(name, module, python.replace(" ", ""), deps),
+        )
+        existing = plan.files[path]
+    else:
+        plan.keep.append(path)
+    active = "\n".join(
+        line
+        for line in existing.splitlines()
+        if not line.lstrip().startswith("#")
+    )
+    key = f"IONBUS_BUILD_VERSION_{_key(name)}"
+    if key not in active:
+        plan.review.append(
+            f'{path}: use environ["{key}"] for the package version'
+        )
+    sections: dict[str, set[str]] = {"host": set(), "run": set()}
+    section = ""
+    indent = 0
+    for line in active.splitlines():
+        width = len(line) - len(line.lstrip())
+        if line.strip() in ("run:", "host:"):
+            section = line.strip()[:-1]
+            indent = width
+        elif section and line.strip():
+            if width <= indent:
+                section = ""
+            elif match := re.match(r"\s*-\s+([\w.-]+)", line):
+                sections[section].add(_key(match[1]))
+    if not bootstrap and "IONBUS_BUILD" not in sections["host"]:
+        plan.review.append(f"{path}: include ionbus-build in host")
+    run = sections["run"]
+    if "PYTHON" not in run:
+        plan.review.append(
+            f"{path}: confirm run includes the supported Python runtime"
+        )
+    for dep in deps:
+        if _key(dep) not in run:
+            plan.review.append(f"{path}: verify Conda run mapping for {dep}")

@@ -1,19 +1,25 @@
 # IonBus Build
 
-IonBus Build is a build helper for Python projects that use Git and
-setuptools. It gives your wheel, source distribution and installed package
-the same version without requiring you to edit a version string before
-each release. You can use it in any project, including non-IonBus packages.
+IonBus Build lets you build and publish the same Python project to
+**PyPI and Conda with one command**. You describe the package once for
+setuptools and add a Conda recipe if you want Conda packages. IonBus
+Build calculates a version from Git, builds the wheel, source archive
+and Conda packages, and checks that their names and versions agree
+before uploading them. You can preview the release or build locally
+without publishing anything.
 
-On a clean commit tagged `1.2.3`, `python -m build` produces version
-`1.2.3`. One commit later it produces a development version such as
-`1.2.4.dev1+gabc123`. Both the wheel and source archive use that version.
+For example, tag a clean commit `1.2.3` and both package formats use
+`1.2.3`. One commit later, `python -m build` produces a development
+version such as `1.2.4.dev1+gabc123`.
+
+- **New project or migration?** [Check or create packaging files](#check-or-create-packaging-files).
+- **Prefer manual setup?** Follow the [setup checklist](#minimum-setup-checklist).
+- **Where do dependencies go?** See [which files to edit](#which-files-do-i-need).
+- **Ready to release?** Go to the [quick start](#quick-start).
 
 ## Quick start
 
-Already using IonBus Build? Run the installed `ionbus-build` command
-from the root of the package you want to release. For a new project,
-[start with the setuptools setup](#add-it-to-a-setuptools-project).
+Run `ionbus-build` from the root of the package you want to release.
 
 **1. Set up once.** In a Python 3.11+ environment, install the Conda
 release package. It includes `ionbus-build`, Git, and the tools to build,
@@ -90,6 +96,102 @@ When a project has a Conda recipe, `all` includes Conda. To publish only
 to PyPI, use `build-pip` followed by `send-pip`. Without a recipe, `all`
 automatically skips Conda.
 
+## Check or create packaging files
+
+Install [IonBus Build](#quick-start) and use Python 3.11+.
+From the project root, start with a read-only inspection.
+
+```bash
+ionbus-build check
+```
+
+For example, suppose `example_tools/` contains your Python code and an
+`__init__.py`, supports Python 3.9+, and needs both PyPI and Conda
+packaging. Preview the files, then create the missing ones and recheck.
+
+```bash
+ionbus-build init --requires-python ">=3.9" --conda --dry-run
+ionbus-build init --requires-python ">=3.9" --conda
+ionbus-build check
+```
+
+`init` creates only missing files. It never overwrites your work, imports
+your project, stages files, creates tags or publishes. Review `CHECK`
+comments for detected values, `EDIT` for decisions you must make and
+`OPTIONAL` for examples. Review and commit the files yourself.
+
+| Option | When to use it |
+| --- | --- |
+| `--diff` | Preview new files and simple suggested changes to build requirements, channels or ignore rules. Both commands stay read-only. |
+| `--requires-python ">=3.9"` | Supply your actual runtime minimum when creating `pyproject.toml`. An optional upper bound such as `">=3.9,<4"` is supported. |
+| `--name example-tools` | Override the inferred distribution name when no project name is configured. |
+| `--import-name example_tools` | Specify the Python import name if it differs from the default. |
+| `--requirements-file` | Create a commented `requirements.txt` when starting a project with file-based dependencies. An existing list is detected when generating TOML. |
+| `--conda` | Include a pure Python recipe. Existing recipes are checked automatically. |
+
+Supported layouts are a package at the repository root and a single
+`src/<package>/__init__.py`. For other layouts use the manual guide.
+The commands inspect source text and metadata. They cannot verify arbitrary
+Python logic or evaluate Jinja templates. Always [test the build](#3-build-and-verify).
+
+**Conda review.** Check each proposed runtime dependency and put the
+correct Conda package and constraints under `run`. For example, a Python
+dependency on `requests>=2.31` needs a line such as `- requests >=2.31`.
+The checker flags names it cannot match, including valid renames such
+as `duckdb` to `python-duckdb`. Review those manually. The generated
+channels supply dependencies. Set `anaconda_user` separately only if
+you intend to publish to Anaconda.org.
+
+**Exit codes.** `0` means no outstanding setup checks, `1` means missing
+files or manual review (including files a preview would create), and `2`
+means invalid input or an error. Git and upload reminders are informational.
+Run `check` again after editing. It is independent of release preflight.
+
+## Minimum setup checklist
+
+For an existing setuptools project, start with Git and Python 3.11+.
+You can build a wheel and source archive locally without a Conda recipe
+or publishing credentials.
+
+1. **Declare the build tools.** In [`pyproject.toml`](#1-declare-the-build-dependency),
+   add `ionbus-build` to `[build-system].requires` and make `version` dynamic.
+2. **Choose where runtime dependencies live.** Keep them in
+   [`pyproject.toml` or `requirements.txt`](#where-runtime-dependencies-go).
+   If your package needs no third-party libraries, skip this step.
+3. **Connect setuptools.** In [`setup.py`](#2-supply-the-version-to-setuptools),
+   call `get_version()` and map your package directory. Commit the ignore
+   rules and any files referenced by the build. For a Git submodule,
+   handle a missing `_version.py` in `__init__.py`.
+4. **[Build and verify](#3-build-and-verify).** Run `python -m build` from
+   a checkout with a reachable version tag. For a project with no tags,
+   use the first-build example below. Check the files in `dist/`.
+5. **Add Conda if needed.** Commit a [recipe](#conda-source-files) and
+   configure the channels and upload account. With a release tag on HEAD,
+   run `ionbus-build release build` to build both formats without uploading.
+6. **Preview and publish** using the [Quick start](#quick-start) when
+   you're ready to release.
+
+### Which files do I need?
+
+| File | What you supply |
+| --- | --- |
+| `pyproject.toml` | Package name, build tools, supported Python versions and runtime dependencies or a pointer to a requirements file. |
+| `setup.py` | The package directory mapping and the call to `get_version()`. |
+| `requirements.txt` | Optional list of Python runtime dependencies when [configured in setuptools](#where-runtime-dependencies-go). |
+| `conda-recipe/meta.yaml` | For Conda only. Put build tools under `host` and libraries users need under `run`. |
+| `.gitignore` | Generated files and directories to exclude from Git. |
+
+For example, if your code imports `requests`, declare it once for Python
+in `pyproject.toml` **or** `requirements.txt`. If you also ship a Conda
+package, put the corresponding Conda dependency under `run`. IonBus Build
+doesn't translate between package managers. Check names and version
+constraints in each ecosystem.
+
+Commit any additional files referenced by your configuration, such as
+`README_PIP.md`. The examples below use the IonBus repository layout.
+See the [setup command design](ionbus_build_design.md#project-setup-commands)
+for how existing files are handled.
+
 ## Add it to a setuptools project
 
 Use Python 3.11 or later for builds and release previews. A project that
@@ -109,6 +211,9 @@ parent_project/
         helpers.py
         pyproject.toml
         setup.py
+        .gitignore
+        MANIFEST.in       # optional
+        requirements.txt  # optional, for file-based runtime dependencies
         README.md
         README_PIP.md
 ```
@@ -147,6 +252,48 @@ other build requirements in a disposable environment. Use
 `python -m build --no-isolation` in the consuming project so the build
 uses that local installation.
 
+#### Where runtime dependencies go
+
+`[build-system].requires` lists tools used to build the package. Runtime
+dependencies are the libraries users need when they install it. Setuptools
+reads those dependencies using **one** of the following approaches.
+
+**Inline.** For a short list, keep `dynamic = ["version"]` and add this
+line to the existing `[project]` table.
+
+```toml
+dependencies = ["requests>=2.31"]
+```
+
+**From a file.** IonBus Utils and Fast Persist keep their runtime
+dependencies in `requirements.txt`. To follow that convention, replace
+the `[project]` section in the example above with these settings.
+
+```toml
+[project]
+name = "example-tools"
+readme = "README_PIP.md"
+dynamic = ["version", "dependencies"]
+
+[tool.setuptools.dynamic]
+dependencies = {file = ["requirements.txt"]}
+```
+
+Create `requirements.txt` beside `pyproject.toml` with one dependency
+per line. For the same example, its entire contents would be
+
+```text
+requests>=2.31
+```
+
+Commit the file even if your repository normally ignores `*.txt`.
+Confirm it appears in `git ls-files requirements.txt` and in the source
+archive. Keep test and publishing tools out of the runtime list.
+
+IonBus Build itself has no mandatory third-party runtime dependencies.
+Its `pyproject.toml` declares optional Python release tools under
+`[project.optional-dependencies]`. It needs no `requirements.txt`.
+
 ### 2. Supply the version to setuptools
 
 In `setup.py`, pass the result of `get_version()` to `setup()`. Preserve
@@ -170,16 +317,17 @@ The mapping tells setuptools to package the repository root as
 
 On a clean checkout tagged `1.2.3`, `get_version()` returns `"1.2.3"`
 to setuptools and writes `__version__ = "1.2.3"` to `_version.py` at
-the repository root. Include `_version.py` and `README_PIP.md` in
-`MANIFEST.in`. Before the first import or build, add these entries to
+the repository root. Check that the source archive includes `_version.py`
+and the configured README. Use `MANIFEST.in` if extra inclusion rules
+are needed. Before the first import or build, add these entries to
 the root `.gitignore` and commit them with the setup files.
 
 ```gitignore
 /_version.py
 __pycache__/
 *.egg-info/
-build/
-dist/
+/build/
+/dist/
 ```
 
 Git counts untracked files as local changes. Setuptools can create
@@ -408,8 +556,10 @@ The default profile uses `conda-forge` and has no upload account.
 
 ### Conda source files
 
-For example, a project named `example-tools` can read the version that
-the CLI supplies during both rendering and building.
+For the `example-tools` project above, save this recipe as
+`conda-recipe/meta.yaml`. It assumes a pure Python package that uses
+`requests` and supports Python 3.11+. The CLI supplies the version during
+both rendering and building.
 
 ```jinja
 {% set version = environ["IONBUS_BUILD_VERSION_EXAMPLE_TOOLS"] %}
@@ -418,6 +568,36 @@ package:
   version: "{{ version }}"
 source:
   path: ..
+
+build:
+  number: 0
+  noarch: python
+  script: python -m pip install . --no-deps --no-build-isolation
+
+requirements:
+  host:
+    - python >=3.11
+    - pip
+    - setuptools >=71
+    - wheel
+    - ionbus-build >=0.0.1.0,<2
+  run:
+    - python >=3.11
+    - requests >=2.31
+
+test:
+  imports:
+    - example_tools
+```
+
+To resolve the build helper from the IonBus channel, add the following
+to `pyproject.toml`. Set `anaconda_user` to your own upload account
+before publishing. Local builds only need the channels.
+
+```toml
+[tool.ionbus-build]
+conda_channels = ["ionbus", "conda-forge"]
+# anaconda_user = "your-account"
 ```
 
 Production builds render and build the recipe from a temporary copy of

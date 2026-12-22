@@ -20,6 +20,172 @@ and call the installed CLI directly.
 
 All six projects use Python 3.11+ for packaging and release operations.
 
+## Project setup commands
+
+`ionbus-build check` and `ionbus-build init` use one read-only planner.
+See the [setup guide](README.md#check-or-create-packaging-files) for
+options. Neither executes user code or modifies Git. `check` only reports
+findings. `init` creates missing files after validating the complete plan.
+Both use `--diff` for read-only unified diffs of planned files and simple
+suggestions for TOML and ignore rules. Custom logic needs manual review.
+
+```bash
+ionbus-build check
+ionbus-build init --requires-python ">=3.9" --conda --dry-run
+ionbus-build init --requires-python ">=3.9" --conda
+ionbus-build check
+```
+
+Status 0 means complete, 1 indicates outstanding setup work, and 2 signals
+invalid input or an error. Setup checks run independently of releases.
+
+### Identify the project
+
+1. Inspect `pyproject.toml` as TOML and check the directory layout without
+   importing the package or executing `setup.py`. This command must work
+   before a release configuration exists.
+2. Start with the IonBus layout, where the repository root contains
+   `__init__.py`. For `example_tools/` default to the import name
+   `example_tools` and distribution name `example-tools`. Respect an
+   existing `[project].name` and `[tool.ionbus-build].import_name`.
+   Allow `--name` and `--import-name` to resolve missing or ambiguous names.
+   Report conflicts with existing metadata before writing anything.
+3. Preserve existing Python support. If the minimum is unknown, show
+   how to supply `--requires-python`. Do not infer it from the developer's
+   interpreter. Avoid guessing a license, authors, credentials or account.
+4. Support one package in `src/` by setting its package root, discovery
+   and version path together. For other backends and ambiguous layouts,
+   stop and recommend manual integration.
+
+### File handling
+
+Plan each file independently. A compatible existing `pyproject.toml`
+must not prevent creation of a missing `setup.py`, or vice versa.
+
+| File | If missing | If present |
+| --- | --- | --- |
+| `pyproject.toml` | Generate setuptools build requirements, project name, dynamic version and chosen dependency source. | Keep all contents. Report a fixed version, conflicting provider or missing settings and show suggested TOML edits. |
+| `setup.py` | Generate the consumer `get_version()` call and package mapping. | Preserve custom logic. Show the expected integration snippet for review without executing it. |
+| `requirements.txt` | Omit by default. With `--requirements-file` create a commented starter file and configure dynamic dependencies when generating TOML. | Reuse a compatible runtime list for new TOML. Preserve any dependency source already configured in existing TOML. |
+| `.gitignore` | Create the [generated-file rules](README.md#2-supply-the-version-to-setuptools). | List missing patterns for the user to add. |
+| `conda-recipe/meta.yaml` | Only with `--conda`, generate the scoped version lookup, build command, host requirements and import test. | Preserve the recipe, including custom paths and multiple outputs. Report missing integration settings. |
+
+Leave application code, README files, `MANIFEST.in` and other project
+files alone. Report missing referenced files. Use the inline consumer templates in
+`release/templates.py`. IonBus Build's own `setup.py`
+bootstraps itself and would be incorrect in a consumer.
+
+**Never overwrite an existing path.** Treat symlinks and non-file
+collisions as conflicts. Reject writes outside the project, including via
+a symlinked recipe directory. Validate the complete plan before writing.
+Use exclusive creation and stop if a path appears after planning.
+Report any files already created. A rerun should leave them unchanged.
+
+### Make generated files easy to edit
+
+Each new file starts with a short comment explaining its purpose, what
+to change first, and how to find the remaining edits. Put instructions
+immediately above the relevant field. Use the same searchable words in
+every file and in the command's summary.
+
+| Marker | What to do |
+| --- | --- |
+| `EDIT` | Supply a missing value. State which operation needs it and show a valid example. |
+| `CHECK` | Confirm a detected value or proposed default. Explain where it came from and what else must agree with it. |
+| `OPTIONAL` | Enable a feature only if needed. Keep example settings commented out. |
+
+Generate only the guidance relevant to this project. Explain which values
+the tool manages automatically, such as the version. Keep markers in
+comments, never in active settings. Omit the setting if it is optional.
+If a required value cannot be determined safely, request it before
+creating the file. Existing files receive suggestions in the report only.
+
+Example excerpt from a generated `pyproject.toml` for `init --conda`:
+
+```toml
+# This file tells setuptools what to build and IonBus Build where to publish.
+# First check the package name and Python minimum. Search for EDIT before
+# publishing, CHECK for inferred values and OPTIONAL for extra features.
+
+[project]
+# CHECK Derived from example_tools/. This is the name users install.
+name = "example-tools"
+# CHECK Match the oldest supported runtime in the Conda recipe.
+requires-python = ">=3.11"
+# Git supplies the version. Add Python runtime libraries to requirements.txt.
+dynamic = ["version", "dependencies"]
+
+[tool.setuptools.dynamic]
+dependencies = {file = ["requirements.txt"]}
+
+[tool.ionbus-build]
+# CHECK Search these channels for build dependencies. The ionbus channel
+# supplies ionbus-build. Channel order does not choose an upload account.
+conda_channels = ["conda-forge", "ionbus"]
+# EDIT Before publishing to Anaconda.org, uncomment and replace the example
+# with your user or organization. Leave this commented for local builds.
+# anaconda_user = "your-organization"
+```
+
+For new Conda configurations, use the channel order shown above. Leave
+the upload account unset. When TOML already exists, show the suggested
+settings and respect the project's channel policy.
+
+| Other generated file | Header and nearby annotations |
+| --- | --- |
+| `setup.py` | Explain the import name and source directory. Mark both `CHECK` and show the expected import. Explain why `get_version()` should stay in place. |
+| `requirements.txt` | Explain one runtime dependency per line. Give a commented example such as `# requests>=2.31`. Point to the Conda `run` list if present. |
+| `conda-recipe/meta.yaml` | Distinguish `host` build tools from `run` runtime libraries. Mark dependency names, Python minimum and import test for review. Identify the scoped version variable as automatic. |
+| `.gitignore` | Explain why generated files affect versioning. Mark the version-file path for review and anchor `/build/` and `/dist/` at the repository root. |
+
+Print a checklist with file names and line numbers for outstanding
+edits. Distinguish requirements for local builds from those for uploads.
+Validate actual settings even if someone deletes the comments. Test that
+examples are commented out, annotated files parse, and no generated
+configuration selects an upload account without explicit input.
+
+### Dependency review and results
+
+For new metadata, show how a detected `requirements.txt` would be used.
+Flag pip-only directives, editable installs and ambiguous development
+lists for review. Never combine file-based and inline runtime dependencies.
+When no dependencies are specified, omit the dependency list. Keep
+release tools out of runtime requirements.
+
+With `--conda`, list Python dependencies that need corresponding Conda
+`run` entries. Package names, version constraints and platform markers
+can differ. Leave uncertain mappings for review and flag the recipe as
+incomplete until the maintainer resolves them. Show the required channel
+settings and leave upload destinations unset.
+
+Example preview for an existing flat package with a requirements file:
+
+```text
+CREATE  pyproject.toml             use requirements.txt
+CREATE  setup.py                   map example_tools to .
+KEEP    requirements.txt           existing runtime list
+REVIEW  .gitignore                 missing *.egg-info/ and dist/
+CREATE  conda-recipe/meta.yaml      review runtime dependencies
+```
+
+End with the files created or skipped, required manual edits and a link
+to [build verification](README.md#3-build-and-verify). Distinguish
+incomplete setup from success with a nonzero exit status.
+
+Static inspection covers common setuptools calls and literal recipe lists.
+It does not resolve computed requirements, renamed Conda packages or Jinja
+expressions. Native source indicators block automatic noarch generation.
+
+### Acceptance tests
+
+Cover a new flat package, each missing-file combination, an existing
+custom configuration, unsafe paths, invalid TOML, conflicting names,
+inline and file-based dependencies, and a second run with no changes.
+Compare preview and execution plans and verify existing files byte for
+byte. Test from an installed wheel outside this repository. Build the
+generated example, verify the wheel metadata and check the unbuilt
+submodule import. Test Conda separately with a reviewed recipe.
+
 ## 1. Package layout and Python support
 
 ```text
@@ -124,8 +290,8 @@ do not trigger dirty versions between setuptools calls.
 /_version.py
 __pycache__/
 *.egg-info/
-build/
-dist/
+/build/
+/dist/
 ```
 
 Include the generated version file in both

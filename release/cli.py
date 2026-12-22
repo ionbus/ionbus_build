@@ -32,7 +32,36 @@ MODES = (
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="ionbus-build", allow_abbrev=False)
-    sub = parser.add_subparsers(required=True)
+    sub = parser.add_subparsers(required=True, dest="command")
+    for name, description in (
+        ("check", "Inspect package setup without writing files."),
+        ("init", "Create missing packaging files without overwriting."),
+    ):
+        setup = sub.add_parser(name, allow_abbrev=False, help=description)
+        setup.add_argument("--name", help="Distribution name")
+        setup.add_argument("--import-name", help="Python package name")
+        setup.add_argument(
+            "--requires-python", help="Runtime range, e.g. >=3.9"
+        )
+        setup.add_argument(
+            "--conda", action="store_true", help="Include a Conda recipe"
+        )
+        setup.add_argument(
+            "--requirements-file",
+            action="store_true",
+            help="Use requirements.txt for runtime dependencies",
+        )
+        setup.add_argument(
+            "--diff",
+            action="store_true",
+            help="Show file and configuration suggestions without writing",
+        )
+        if name == "init":
+            setup.add_argument(
+                "--dry-run",
+                action="store_true",
+                help="Show the plan without writing",
+            )
     cmd = sub.add_parser(
         "release",
         allow_abbrev=False,
@@ -340,6 +369,10 @@ def _release(config: Config, args: argparse.Namespace) -> int:
 
 def run(argv: list[str]) -> int:
     args = _parser().parse_args(argv)
+    if args.command in {"init", "check"}:
+        from .project import run_setup
+
+        return run_setup(Path.cwd(), args)
     try:
         return _release(load_config(Path.cwd()), args)
     except ModuleNotFoundError as exc:

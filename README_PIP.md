@@ -1,8 +1,13 @@
 # IonBus Build
 
-Use Git tags to version Python packages built with setuptools. IonBus
-Build gives the wheel, source distribution and generated `_version.py`
-the same version. It works with both three-part and four-part versions.
+Build and publish a Python project to PyPI and Conda with one command.
+IonBus Build derives a shared version from Git, checks the wheel, source
+archive and Conda packages, and uploads them to the requested destinations.
+Without a Conda recipe, it builds Python distributions only.
+
+Start with the [setup checklist](https://github.com/ionbus/ionbus_build#minimum-setup-checklist).
+Setuptools can read runtime dependencies from `pyproject.toml` or a
+configured `requirements.txt`. Conda uses its own recipe.
 
 ## Installation
 
@@ -33,6 +38,19 @@ For just the version and tag APIs, use
 [release setup](https://github.com/ionbus/ionbus_build#quick-start)
 for Pixi and publishing credentials.
 
+## Check an existing project or start a new one
+
+Run `ionbus-build check` from the repository root. To preview missing
+setup files for a pure Python package, supply its minimum runtime version.
+
+```bash
+ionbus-build init --requires-python ">=3.9" --conda --dry-run
+```
+
+Omit `--dry-run` to create missing files. Existing files stay unchanged.
+Review [setup options and exit codes](https://github.com/ionbus/ionbus_build#check-or-create-packaging-files)
+before publishing.
+
 ## Add it to your build
 
 Build with Python 3.11 or later. Merge these settings into your project's
@@ -59,8 +77,8 @@ Untracked build files can otherwise cause a dirty development version.
 /_version.py
 __pycache__/
 *.egg-info/
-build/
-dist/
+/build/
+/dist/
 ```
 
 ```python

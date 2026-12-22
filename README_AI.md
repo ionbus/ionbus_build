@@ -1,8 +1,28 @@
 # IonBus Build agent guide
 
+IonBus Build coordinates PyPI and Conda builds and releases from one
+Git version. Setuptools and Conda read separate dependency declarations.
+Check both when adding a runtime dependency.
+
+## Inspect or initialize a consumer
+
+Run `ionbus-build check` first. Use `check --diff` to preview suggested
+changes. For a new root package or single `src/` package, preview
+`ionbus-build init --requires-python ">=3.9" --conda --dry-run` with
+the project's actual supported minimum and omit `--conda` if unnecessary.
+Use `--requirements-file` for a new file-based runtime list. If the minimum
+is unknown, ask. See [setup options](README.md#check-or-create-packaging-files).
+
+Remove `--dry-run` only for an authorized setup request. No existing file
+will be rewritten. Review CHECK, EDIT and OPTIONAL comments, the dependency
+mapping and the upload account. Rerun `check`. Status 1 means work remains,
+including files proposed by previews. Status 2 means an error. A successful
+check cannot validate arbitrary Python or Jinja logic. Verify the build.
+Do not stage or commit files without explicit permission.
+
 Use this guide to integrate `ionbus-build` into a Python project or maintain
-the helper itself. The [README](README.md) contains a complete setuptools
-example. The [design](ionbus_build_design.md) records migration status
+the helper itself. Start with the [minimum setup checklist](README.md#minimum-setup-checklist)
+and the setuptools example. The [design](ionbus_build_design.md) records migration status
 and implementation details. Check current behavior against the code before acting.
 
 ## Quick start for an existing package
@@ -96,6 +116,13 @@ and wheel requirements. In `[project]`, keep `name`, remove a static
 providers after checking their other uses. Only add a runtime dependency if
 the shipped code imports the helper.
 
+Preserve the project's runtime dependency format. Use either inline
+`[project].dependencies` or a dynamic `dependencies` entry with
+`[tool.setuptools.dynamic]` pointing to a tracked `requirements.txt`.
+For file-based projects, check that the sdist contains the file and
+that wheel `Requires-Dist` entries match the intended dependencies.
+See [both examples](README.md#where-runtime-dependencies-go).
+
 For IonBus packages, use `README.md` for the repository guide and
 `README_PIP.md` for the shorter PyPI description. Set
 `readme = "README_PIP.md"` under `[project]`. Include the file in the
@@ -120,8 +147,8 @@ Commit these entries in the root `.gitignore` before importing or building.
 /_version.py
 __pycache__/
 *.egg-info/
-build/
-dist/
+/build/
+/dist/
 ```
 
 Untracked build output can change the version during a build. Verify with

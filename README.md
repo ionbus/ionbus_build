@@ -19,6 +19,11 @@ version such as `1.2.4.dev1+gabc123`.
 
 ## Quick start
 
+This guide covers the 1.0 setup commands and Conda release metapackage.
+For a development checkout before publication, run
+`python /path/to/ionbus_build check` from a consumer repository.
+Generated projects need a 1.x helper in their build environment.
+
 Run `ionbus-build` from the root of the package you want to release.
 
 **1. Set up once.** In a Python 3.11+ environment, install the Conda
@@ -26,10 +31,10 @@ release package. It includes `ionbus-build`, Git, and the tools to build,
 verify and publish packages to Conda and PyPI.
 
 ```bash
-conda install -c ionbus -c conda-forge ionbus-build-release
+conda install -c conda-forge -c ionbus ionbus-build-release
 ```
 
-With the `ionbus` and `conda-forge` channels configured in Pixi, run
+With the `conda-forge` and `ionbus` channels configured in Pixi, run
 `pixi add ionbus-build-release`. Install any additional build dependencies
 specific to your project and set up [publishing credentials](#build-and-publish).
 
@@ -105,14 +110,15 @@ From the project root, start with a read-only inspection.
 ionbus-build check
 ```
 
-For example, suppose `example_tools/` contains your Python code and an
-`__init__.py`, supports Python 3.9+, and needs both PyPI and Conda
-packaging. Preview the files, then create the missing ones and recheck.
+Start in an empty Git repository or an existing package. For a flat package,
+the directory must match the Python import name, such as `example_tools/`.
+The distribution can be called `example-tools`. Supply your runtime minimum
+and omit `--conda` for a Python-only project.
 
 ```bash
-ionbus-build init --requires-python ">=3.9" --conda --dry-run
+ionbus-build init --requires-python ">=3.9" --conda --diff
 ionbus-build init --requires-python ">=3.9" --conda
-ionbus-build check
+ionbus-build check --files
 ```
 
 `init` creates only missing files. It never overwrites your work, imports
@@ -126,7 +132,9 @@ comments for detected values, `EDIT` for decisions you must make and
 | `--requires-python ">=3.9"` | Supply your actual runtime minimum when creating `pyproject.toml`. An optional upper bound such as `">=3.9,<4"` is supported. |
 | `--name example-tools` | Override the inferred distribution name when no project name is configured. |
 | `--import-name example_tools` | Specify the Python import name if it differs from the default. |
-| `--requirements-file` | Create a commented `requirements.txt` when starting a project with file-based dependencies. An existing list is detected when generating TOML. |
+| `--no-requirements-file` | Opt into inline dependencies when generating new metadata. The default creates or reuses `requirements.txt`. |
+| `--files` | Show the selected package files, reasons and untracked inputs. |
+| `--dry-run` | Preview `init` without writing. Adding `--diff` implies this automatically. |
 | `--conda` | Include a pure Python recipe. Existing recipes are checked automatically. |
 
 Supported layouts are a package at the repository root and a single
@@ -134,13 +142,40 @@ Supported layouts are a package at the repository root and a single
 The commands inspect source text and metadata. They cannot verify arbitrary
 Python logic or evaluate Jinja templates. Always [test the build](#3-build-and-verify).
 
-**Conda review.** Check each proposed runtime dependency and put the
-correct Conda package and constraints under `run`. For example, a Python
-dependency on `requests>=2.31` needs a line such as `- requests >=2.31`.
-The checker flags names it cannot match, including valid renames such
-as `duckdb` to `python-duckdb`. Review those manually. The generated
-channels supply dependencies. Set `anaconda_user` separately only if
-you intend to publish to Anaconda.org.
+For an empty repository, `init` creates `__init__.py` with a fallback for
+an unbuilt checkout. It also creates a missing `_version.py` placeholder.
+Every build writes the resolved version. Keep the placeholder out of Git.
+The checker uses Git's ignore rules and reports missing tracked inputs.
+A tracked `requirements.txt` works even if your personal rules ignore
+`*.txt`. Review the tracking reminders before expecting a fresh clone to pass.
+
+The generated metadata prefers `README_PIP.md`, then `README.md`, and
+otherwise leaves a commented example. Both builds need the selected file.
+PyPI displays it as the long description. Edit the Conda recipe's `about`
+section separately for its summary, homepage and license.
+
+### Choose installed files
+
+The generated `setup.py` calls `package_options`. It includes Python
+files recursively, even under helpers, examples, tests and benchmarks
+without an `__init__.py`. Add data or remove unwanted files in the existing
+`[tool.ionbus-build]` table in `pyproject.toml`.
+
+```toml
+[tool.ionbus-build]
+include_extensions = [".md", ".pkl.gz"]
+include_files = ["config/defaults.yaml", "resources/*.json"]
+exclude_directories = ["tests", "scratch"]
+exclude_files = ["internal.py", "docs/notes.md"]
+```
+
+Paths start at the package root. A directory name matches at any depth.
+Exclusions override inclusions. The root initializer and generated version
+are required. The root build script, hidden directories, symlinks, caches,
+build outputs, egg metadata, `venv` and `node_modules` are skipped.
+`check --files` previews the installed package. Source archives also need
+build inputs. A custom setup script can choose different files, so inspect
+its wheel. Production builds use a tracked export.
 
 **Exit codes.** `0` means no outstanding setup checks, `1` means missing
 files or manual review (including files a preview would create), and `2`
@@ -155,9 +190,8 @@ or publishing credentials.
 
 1. **Declare the build tools.** In [`pyproject.toml`](#1-declare-the-build-dependency),
    add `ionbus-build` to `[build-system].requires` and make `version` dynamic.
-2. **Choose where runtime dependencies live.** Keep them in
-   [`pyproject.toml` or `requirements.txt`](#where-runtime-dependencies-go).
-   If your package needs no third-party libraries, skip this step.
+2. **List runtime dependencies** in
+   [`requirements.txt`](#where-runtime-dependencies-go). An empty file is fine.
 3. **Connect setuptools.** In [`setup.py`](#2-supply-the-version-to-setuptools),
    call `get_version()` and map your package directory. Commit the ignore
    rules and any files referenced by the build. For a Git submodule,
@@ -177,15 +211,14 @@ or publishing credentials.
 | --- | --- |
 | `pyproject.toml` | Package name, build tools, supported Python versions and runtime dependencies or a pointer to a requirements file. |
 | `setup.py` | The package directory mapping and the call to `get_version()`. |
-| `requirements.txt` | Optional list of Python runtime dependencies when [configured in setuptools](#where-runtime-dependencies-go). |
+| `requirements.txt` | Default list of runtime dependencies when [configured in setuptools](#where-runtime-dependencies-go). |
 | `conda-recipe/meta.yaml` | For Conda only. Put build tools under `host` and libraries users need under `run`. |
 | `.gitignore` | Generated files and directories to exclude from Git. |
 
-For example, if your code imports `requests`, declare it once for Python
-in `pyproject.toml` **or** `requirements.txt`. If you also ship a Conda
-package, put the corresponding Conda dependency under `run`. IonBus Build
-doesn't translate between package managers. Check names and version
-constraints in each ecosystem.
+Generated projects declare runtime dependencies once. Setuptools reads
+the list for Python metadata and the CLI passes the translated list to the
+generated Conda recipe during rendering and building. Existing hand-written
+recipes keep their own rules.
 
 Commit any additional files referenced by your configuration, such as
 `README_PIP.md`. The examples below use the IonBus repository layout.
@@ -213,7 +246,7 @@ parent_project/
         setup.py
         .gitignore
         MANIFEST.in       # optional
-        requirements.txt  # optional, for file-based runtime dependencies
+        requirements.txt  # shared runtime dependencies
         README.md
         README_PIP.md
 ```
@@ -230,7 +263,7 @@ any fixed `[project].version` or competing version provider.
 
 ```toml
 [build-system]
-requires = ["setuptools>=71", "wheel", "ionbus-build>=0.0.1.0,<2"]
+requires = ["setuptools>=71", "wheel", "ionbus-build>=1.0,<2"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -258,13 +291,6 @@ uses that local installation.
 dependencies are the libraries users need when they install it. Setuptools
 reads those dependencies using **one** of the following approaches.
 
-**Inline.** For a short list, keep `dynamic = ["version"]` and add this
-line to the existing `[project]` table.
-
-```toml
-dependencies = ["requests>=2.31"]
-```
-
 **From a file.** IonBus Utils and Fast Persist keep their runtime
 dependencies in `requirements.txt`. To follow that convention, replace
 the `[project]` section in the example above with these settings.
@@ -290,6 +316,29 @@ Commit the file even if your repository normally ignores `*.txt`.
 Confirm it appears in `git ls-files requirements.txt` and in the source
 archive. Keep test and publishing tools out of the runtime list.
 
+For generated Conda recipes, use these optional overrides in the same file.
+
+```text
+duckdb>=1.0  # conda: python-duckdb
+some-package>=1  # conda: skip
+# conda-only: another-package>=2
+```
+
+The CLI maps DuckDB automatically. Other names default to lowercase.
+Simple comparisons and comma-separated constraints are supported. Check
+exact pins and development tools. Remove direct references before PyPI
+publication. For extras, environment markers or other unsupported syntax,
+choose an explicit replacement using skip and a Conda-only line, or maintain
+a custom recipe. The generated recipe requires the CLI to supply
+`IONBUS_BUILD_CONDA_RUN`. Keep the Python range and host tools in the recipe.
+
+**Inline opt-out.** For a short list, keep `dynamic = ["version"]` and add this
+line to the existing `[project]` table.
+
+```toml
+dependencies = ["requests>=2.31"]
+```
+
 IonBus Build itself has no mandatory third-party runtime dependencies.
 Its `pyproject.toml` declares optional Python release tools under
 `[project.optional-dependencies]`. It needs no `requirements.txt`.
@@ -301,18 +350,18 @@ existing arguments such as `packages` and `package_dir`.
 
 ```python
 from setuptools import setup
+from ionbus_build.release.files import package_options
 from ionbus_build.version import get_version
 
 setup(
     script_name="setup.py",
     version=get_version(),
-    packages=["example_tools"],
-    package_dir={"example_tools": "."},
+    **package_options("example_tools"),
 )
 ```
 
 The mapping tells setuptools to package the repository root as
-`example_tools`. Keep any additional subpackages in `packages`.
+`example_tools`. See [file selection](#choose-installed-files).
 `script_name` keeps `setup.py` out of the installed modules.
 
 On a clean checkout tagged `1.2.3`, `get_version()` returns `"1.2.3"`
@@ -532,7 +581,7 @@ ionbus-build release send
   the module name differs from the normalized distribution name.
 - **Conda** builds require `conda-build`. See the
   [working recipe](conda-recipe/meta.yaml) for version lookup. In a consuming
-  package, also add `ionbus-build >=0.0.1.0,<2` to `host`. Set `IONBUS_BUILD_TMPDIR` to
+  package, also add `ionbus-build >=1.0,<2` to `host`. Set `IONBUS_BUILD_TMPDIR` to
   an existing directory outside the checkout for a shorter temporary
   path. The tool checks the rendered outputs, disables automatic uploads
   and saves verified files under `dist/conda/<subdir>/`. Recipes using
@@ -550,7 +599,7 @@ ionbus-build release send
 
 The default release branch is `main` on `origin`. Set `branch` and `remote`
 in `[tool.ionbus-build]` to change them. The `ionbus` profile defaults to
-`conda_recipe = "conda-recipe"`, `conda_channels = ["ionbus", "conda-forge"]`
+`conda_recipe = "conda-recipe"`, `conda_channels = ["conda-forge", "ionbus"]`
 and `anaconda_user = "ionbus"`. List multi-output names in `conda_outputs`.
 The default profile uses `conda-forge` and has no upload account.
 
@@ -580,14 +629,19 @@ requirements:
     - pip
     - setuptools >=71
     - wheel
-    - ionbus-build >=0.0.1.0,<2
+    - ionbus-build >=1.0,<2
   run:
     - python >=3.11
-    - requests >=2.31
+{% for dep in environ["IONBUS_BUILD_CONDA_RUN"].split("|") if dep %}
+    - {{ dep }}
+{% endfor %}
 
 test:
   imports:
     - example_tools
+
+about:
+  summary: "Tools for the example project"
 ```
 
 To resolve the build helper from the IonBus channel, add the following
@@ -596,7 +650,7 @@ before publishing. Local builds only need the channels.
 
 ```toml
 [tool.ionbus-build]
-conda_channels = ["ionbus", "conda-forge"]
+conda_channels = ["conda-forge", "ionbus"]
 # anaconda_user = "your-account"
 ```
 

@@ -10,8 +10,10 @@ import zipfile
 from pathlib import Path
 
 import pytest
+from conftest import git
 from ionbus_build.release.cli import run
 from ionbus_build.release.config import load_config
+from ionbus_build.release.dependencies import runtime
 from ionbus_build.release.setup_plan import Plan
 
 INIT = ["init", "--requires-python", ">=3.9"]
@@ -22,6 +24,10 @@ def flat(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     root = tmp_path / "tiny_tools"
     root.mkdir()
     monkeypatch.chdir(root)
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(tmp_path / "empty"))
+    git(root, "init", "-q", "-b", "main")
+    git(root, "config", "user.email", "test@example.invalid")
+    git(root, "config", "user.name", "Test")
     (root / "__init__.py").write_text(
         'raise AssertionError("must not import")\n'
     )
@@ -30,7 +36,9 @@ def flat(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 def snapshot(root: Path) -> dict[Path, bytes]:
     return {
-        path: path.read_bytes() for path in root.rglob("*") if path.is_file()
+        path: path.read_bytes()
+        for path in root.rglob("*")
+        if path.is_file() and ".git" not in path.parts
     }
 
 
@@ -55,6 +63,7 @@ def test_read_only_then_repeat(
     )
     assert "/dist/" in (flat / ".gitignore").read_text()
     assert "/build/" in (flat / ".gitignore").read_text()
+    git(flat, "add", ".")
     result = snapshot(flat)
     assert run(["check"]) == 0
     assert run(args) == 0
@@ -143,25 +152,26 @@ def test_exclusive_creation(flat: Path) -> None:
 @pytest.mark.parametrize("inline", [True, False])
 def test_review_conda_dependencies(flat: Path, inline: bool) -> None:
     if inline:
-        assert run(INIT) == 0
+        assert run([*INIT, "--no-requirements-file", "--conda"]) == 0
+        assert not (flat / "requirements.txt").exists()
         toml = flat / "pyproject.toml"
         toml.write_text(
             toml.read_text().replace("# dependencies =", "dependencies =")
-            + '\n[tool.ionbus-build]\nconda_channels=["conda-forge","ionbus"]\n'
         )
     else:
         (flat / "requirements.txt").write_text("requests>=2.31\n")
-    assert run([*INIT, "--conda"]) == 1
-    recipe = flat / "conda-recipe/meta.yaml"
-    assert "for requests" in recipe.read_text()
-    assert run(["check"]) == 1
-    recipe.write_text(
-        recipe.read_text().replace(
-            "    # EDIT Verify the Conda name and version for requests",
-            "    - requests >=2.31",
-        )
-    )
+        assert run([*INIT, "--conda"]) == 0
+    git(flat, "add", ".")
     assert run(["check"]) == 0
+    assert runtime(flat) == ["requests >=2.31"]
+    recipe = flat / "conda-recipe/meta.yaml"
+    assert "IONBUS_BUILD_CONDA_RUN" in recipe.read_text()
+    if not inline:
+        (flat / "requirements.txt").write_text(
+            "duckdb>=1.0\nfoo  # conda: bar\nbaz  # conda: skip\n"
+            "# conda-only: another>=2\n"
+        )
+        assert runtime(flat) == ["python-duckdb >=1.0", "bar", "another >=2"]
 
 
 def test_no_ambiguous_packages(flat: Path) -> None:
@@ -173,23 +183,77 @@ def test_no_ambiguous_packages(flat: Path) -> None:
 
 
 @pytest.mark.parametrize("src", [False, True])
-def test_real_build(flat: Path, src: bool) -> None:
+def test_real_build(flat: Path, src: bool, helper: Path) -> None:
     if src:
         package = flat / "src/tiny_tools"
         package.mkdir(parents=True)
         (flat / "__init__.py").rename(package / "__init__.py")
-    (flat / "requirements.txt").write_text("requests>=2.31\n")
+    base = flat / "src/tiny_tools" if src else flat
+    (flat / "requirements.txt").write_text(
+        "requests>=2.31  # conda: requests\n# conda-only: xyz\n"
+    )
+    (flat / "README_PIP.md").write_text("Description")
+    (flat / "README.md").write_text("Other")
+    for name in [
+        "examples/nested/demo.py",
+        "helpers/tool.py",
+        "benchmarks/run.py",
+        "tests/skip.py",
+        "docs/info.md",
+        "data/file.json",
+        "hidden.py",
+        "skip.txt",
+        "py.typed",
+        "extra.pyi",
+        "extra.pkl.gz",
+    ]:
+        path = base / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.touch()
     assert run(INIT) == 0
+    with (flat / "pyproject.toml").open("a") as stream:
+        stream.write(
+            'include_extensions=[".md",".pkl.gz"]\ninclude_files=["data/*.json"]\nexclude_files=["hidden.py"]\nexclude_directories=["tests"]\n'
+        )
+    git(flat, "add", ".")
+    git(flat, "commit", "-qm", "initial")
+    clone = flat.parent / "clone" / flat.name
+    git(flat, "clone", "-q", str(flat), str(clone))
+    flat = clone
+    assert not (
+        flat / ("src/tiny_tools" if src else ".") / "_version.py"
+    ).exists()
+    os.chdir(flat)
     assert run(["check"]) == 0
     env = dict(
         os.environ,
         IONBUS_BUILD_VERSION_TINY_TOOLS="1.2.3",
-        PYTHONPATH=str(Path(__file__).resolve().parents[2]),
+        PYTHONPATH=str(helper),
     )
     subprocess.run(
         [sys.executable, "-m", "build", "--no-isolation"], check=True, env=env
     )
     with zipfile.ZipFile(next((flat / "dist").glob("*.whl"))) as wheel:
+        for name in [
+            "examples/nested/demo.py",
+            "helpers/tool.py",
+            "benchmarks/run.py",
+            "docs/info.md",
+            "data/file.json",
+            "extra.pkl.gz",
+        ]:
+            assert "tiny_tools/" + name in wheel.namelist()
+        for name in [
+            "tests/skip.py",
+            "hidden.py",
+            "skip.txt",
+            "py.typed",
+            "extra.pyi",
+        ]:
+            assert "tiny_tools/" + name not in wheel.namelist()
+        assert b"Description" in wheel.read(
+            "tiny_tools-1.2.3.dist-info/METADATA"
+        )
         assert "tiny_tools/_version.py" in wheel.namelist()
         assert "tiny_tools/setup.py" not in wheel.namelist()
         assert b"Requires-Dist: requests>=2.31" in wheel.read(
@@ -207,32 +271,30 @@ def test_proposed_edits_are_read_only(
     assert run(INIT) == 0
     capsys.readouterr()
     file = flat / "pyproject.toml"
-    file.write_text(
-        file.read_text().replace(', "ionbus-build>=0.0.1.0,<2"', "")
-    )
+    file.write_text(file.read_text().replace(', "ionbus-build>=1.0,<2"', ""))
     (flat / ".gitignore").write_text("# local rules\n")
     before = snapshot(flat)
     assert run(["check", "--conda", "--diff"]) == 1
     diff = capsys.readouterr().out
     assert "+++ b/pyproject.toml" in diff
-    assert '+conda_channels = ["conda-forge", "ionbus"]' in diff
+    assert "check dependency channels" in diff
     assert "+/build/" in diff
     assert "+++ b/conda-recipe/meta.yaml" in diff
     assert snapshot(flat) == before
 
 
 def test_existing_project_name_wins(flat: Path) -> None:
-    assert run([*INIT, "--name", "real-project"]) == 0
+    assert run([*INIT, "--name", "real-project"]) == 1
     (flat / "setup.py").unlink()
-    assert run(["init"]) == 0
-    assert '"real_project": "."' in (flat / "setup.py").read_text()
+    assert run(["init"]) == 1
+    assert '"real_project", "."' in (flat / "setup.py").read_text()
 
 
 def test_never_assume_conda_host_from_runtime(flat: Path) -> None:
     assert run([*INIT, "--conda"]) == 0
     recipe = flat / "conda-recipe/meta.yaml"
     recipe.write_text(
-        recipe.read_text().replace("    - ionbus-build >=0.0.1.0,<2", "")
+        recipe.read_text().replace("    - ionbus-build >=1.0,<2", "")
         + "    # ionbus-build\n"
     )
     assert run(["check"]) == 1
@@ -245,3 +307,116 @@ def test_incompatible_configuration(flat: Path) -> None:
     before = snapshot(flat)
     assert run(INIT) == 2
     assert snapshot(flat) == before
+
+
+@pytest.fixture(scope="module")
+def helper(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """Supply the unreleased helper to the build frontend in isolation."""
+    import shutil
+
+    path = tmp_path_factory.mktemp("helper")
+    root = Path(__file__).resolve().parents[1]
+    shutil.copytree(
+        root,
+        path / "ionbus_build",
+        ignore=shutil.ignore_patterns(
+            ".git", "__pycache__", "dist", "build", "feedback", ".venv"
+        ),
+    )
+    subprocess.run(
+        [sys.executable, "-m", "build", "--wheel", "--no-isolation"],
+        cwd=path / "ionbus_build",
+        check=True,
+        env=dict(os.environ, IONBUS_BUILD_VERSION_IONBUS_BUILD="1.0"),
+    )
+    with zipfile.ZipFile(
+        next((path / "ionbus_build/dist").glob("*.whl"))
+    ) as wheel:
+        wheel.extractall(path / "installed")
+    return path / "installed"
+
+
+def test_empty_package(
+    flat: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (flat / "__init__.py").unlink()
+    (flat / "README.md").touch()
+    assert run([*INIT, "--diff"]) == 1
+    assert not (flat / "__init__.py").exists()
+    assert run(INIT) == 0
+    out = capsys.readouterr().out
+    assert "OPTIONAL settings can stay" not in [
+        line.strip() for line in out.splitlines() if "pyproject.toml:" in line
+    ]
+    assert 'readme = "README.md"' in (flat / "pyproject.toml").read_text()
+    assert (flat / "requirements.txt").exists()
+    assert (flat / "_version.py").exists()
+    (flat / "_version.py").unlink()
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import tiny_tools; assert tiny_tools.__version__ == 'unknown'",
+        ],
+        cwd=flat.parent,
+        check=True,
+    )
+    assert run(["init"]) == 0
+    assert (flat / "_version.py").exists()
+
+
+def test_tracking(flat: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    excludes = flat.parent / "ignore"
+    excludes.write_text("*.txt\n*.egg-info/\n_version.py\n")
+    git(flat, "config", "core.excludesFile", str(excludes))
+    (flat / ".gitignore").write_text("**/__pycache__\nbuild\ndist/\n")
+    assert run(INIT) == 1
+    git(flat, "add", ".")
+    assert run(["check"]) == 1
+    out = capsys.readouterr().out
+    assert "git add -f -- requirements.txt" in out
+    assert ".gitignore: add /_version.py\n" in out
+    with (flat / ".gitignore").open("a") as stream:
+        stream.write("/_version.py\n")
+    git(flat, "add", "-f", "requirements.txt")
+    git(flat, "add", ".gitignore")
+    assert run(["check"]) == 0
+    git(flat, "add", "-f", "_version.py")
+    assert run(["check"]) == 1
+
+
+def test_preview_and_dependency_warnings(
+    flat: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (flat / "requirements.txt").write_text(
+        "numpy==1.26.4\npytest>=8\nmylib @ https://example.org/test\n"
+    )
+    (flat / "helpers").mkdir()
+    (flat / "helpers/util.py").touch()
+    (flat / "dist").mkdir()
+    (flat / "dist/generated.py").touch()
+    assert run([*INIT, "--files", "--conda", "--dry-run"]) == 1
+    out = capsys.readouterr().out
+    assert "FILE tiny_tools/helpers/util.py" in out
+    assert "generated.py" not in out
+    assert "exact runtime pin" in out
+    assert "PyPI rejects direct references" in out
+    assert "confirm this is a runtime dependency" in out
+    assert not (flat / "pyproject.toml").exists()
+
+
+def test_unsupported_mapping(flat: Path) -> None:
+    (flat / "requirements.txt").write_text(
+        'backport; python_version < "3.11"\n'
+    )
+    assert run([*INIT, "--conda"]) == 1
+    with pytest.raises(ValueError, match="unsupported Conda"):
+        runtime(flat)
+
+
+def test_git_required(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    assert run(INIT) == 2
+    assert not list(tmp_path.iterdir())

@@ -115,6 +115,10 @@ def build_conda(config: Config, version: str, *, local: bool) -> list[Path]:
         work = config.root if local else _export_sources(config, stage)
         recipe = work / config.recipe
         meta = (recipe / "meta.yaml").read_text(encoding="utf-8")
+        from .dependencies import RUN_KEY, runtime
+
+        if RUN_KEY in meta:
+            env[RUN_KEY] = "|".join(runtime(work))
         if "CONDA_SOURCE_SDIST_URL" in meta:
             _, source = verify_python(config, version, config.root / "dist")
             env["CONDA_SOURCE_SDIST_URL"] = source.as_uri()

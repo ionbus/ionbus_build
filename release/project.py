@@ -18,12 +18,13 @@ from ..tags import (
     _previous_tag,
 )
 from . import templates
+from .checkout import inspect_inputs
 from .config import ConfigurationError, _name, load_config
+from .dependencies import REQ, entries, sources
 from .recipe_check import PYTHON_RANGE, plan_recipe
 from .setup_plan import Plan, read, safe_path
 
 TOML = "pyproject.toml"
-REQ = "requirements.txt"
 GUIDE = "https://github.com/ionbus/ionbus_build#3-build-and-verify"
 
 
@@ -42,7 +43,8 @@ def strings(value: Any, label: str) -> list[str]:
     return value
 
 
-def layout(root: Path) -> tuple[str | None, str]:
+def layout(plan: Plan) -> tuple[str | None, str]:
+    root = plan.root
     flat = read(root, "__init__.py")
     src = safe_path(root, "src")
     packages = (
@@ -54,31 +56,46 @@ def layout(root: Path) -> tuple[str | None, str]:
         if src.is_dir()
         else []
     )
+    if (
+        flat is None
+        and not src.exists()
+        and not any(
+            p.is_dir() and (p / "__init__.py").is_file()
+            for p in root.iterdir()
+            if not p.name.startswith(".")
+        )
+    ):
+        plan.add("__init__.py", templates.INIT)
+        return None, templates.INIT
     if flat is not None and not packages:
+        plan.keep.append("__init__.py")
         return None, flat
     if flat is None and len(packages) == 1:
         module = packages[0].name
+        plan.keep.append(f"src/{module}/__init__.py")
         return module, read(root, f"src/{module}/__init__.py") or ""
     raise ConfigurationError(
-        "Expected __init__.py at the root or one src/<package>/__init__.py. Review package discovery manually."
+        "Expected __init__.py at the root or one "
+        "src/<package>/__init__.py. Review package discovery manually."
     )
 
 
 def dependencies(
-    plan: Plan, data: dict[str, Any], new: bool, requested: bool
-) -> tuple[bool, list[str]]:
+    plan: Plan, data: dict[str, Any], new: bool, requested: bool | None
+) -> tuple[bool, list[tuple[str, str, str]]]:
     project = table(data, "project")
     dynamic = strings(project.get("dynamic", []), "project.dynamic")
-    inline = strings(project.get("dependencies", []), "project.dependencies")
     if "dependencies" in project and "dependencies" in dynamic:
         raise ConfigurationError(
             "Choose inline or dynamic dependencies, not both"
         )
     dynamic_table = table(table(table(data, "tool"), "setuptools"), "dynamic")
-    file_spec = table(dynamic_table, "dependencies").get("file")
-    if isinstance(file_spec, str):
-        file_spec = [file_spec]
-    files = strings(file_spec or [], "dependencies.file")
+    table(dynamic_table, "dependencies")
+    files, inline = sources(data)
+    if not new and requested is False and files:
+        raise ConfigurationError(
+            "Existing metadata already uses a requirements file"
+        )
     if files and "dependencies" not in dynamic:
         plan.review.append(
             f"{TOML}: declare dependencies dynamic or remove the file setting"
@@ -91,46 +108,42 @@ def dependencies(
         raise ConfigurationError(
             f"{TOML}: configure dynamic dependencies from {REQ} first"
         )
-    if new and (requested or safe_path(plan.root, REQ).exists()):
+    if new and requested is not False:
         files = [REQ]
-    deps = list(inline)
+    available = []
     for name in files:
-        existing = read(plan.root, name)
-        if existing is None:
-            if requested and name == REQ:
+        if read(plan.root, name) is None:
+            if name == REQ:
                 plan.add(name, templates.REQUIREMENTS)
             else:
-                plan.review.append(
-                    f"{name}: missing dependency file referenced by {TOML}"
-                )
-            continue
-        plan.keep.append(name)
-        for number, line in enumerate(existing.splitlines(), 1):
-            value = line.split("#", 1)[0].strip()
-            if not value:
-                continue
-            if not re.match(r"^[a-zA-Z0-9][\w.-]*(?:$|[\s;[<>=!~@])", value):
-                message = f"{name}:{number} use a package requirement instead of a pip option or path"
-                if new:
-                    raise ConfigurationError(message)
-                plan.review.append(message)
-            elif re.match(
-                r"^(pytest|twine|black|ruff|conda-build)\b",
-                value,
-                re.IGNORECASE,
-            ):
-                plan.review.append(
-                    f"{name}:{number} confirm this is a runtime dependency"
-                )
-            deps.append(value)
-    names = []
-    for dep in deps:
-        match = re.match(r"[A-Za-z0-9][A-Za-z0-9._-]*", dep)
-        if match:
-            names.append(match[0])
+                plan.review.append(f"{name}: missing dependency file")
         else:
-            plan.review.append(f"{TOML}: check dependency syntax")
-    return bool(files), names
+            available.append(name)
+            plan.keep.append(name)
+            if new:
+                plan.notes.append(
+                    f"Confirm {name} contains runtime dependencies only"
+                )
+    deps = entries(plan.root, available, inline)
+    for label, value, _ in deps:
+        if not value:
+            continue
+        if not re.match(r"^[a-zA-Z0-9][\w.-]*(?:$|[\s;[<>=!~@])", value):
+            message = f"{label} expected a requirement, got option or path"
+            if new:
+                raise ConfigurationError(message)
+            plan.review.append(message)
+        if "@" in value:
+            plan.review.append(f"{label} PyPI rejects direct references")
+        if "==" in value.split(";")[0]:
+            plan.review.append(f"{label} confirm exact runtime pin")
+        if re.match(
+            r"^(pytest|twine|black|ruff|conda-build)\b", value, re.IGNORECASE
+        ):
+            plan.review.append(
+                f"{label} confirm this is a runtime dependency"
+            )
+    return bool(files), deps
 
 
 def check_setup(plan: Plan, setup: str, version_file: str) -> None:
@@ -150,7 +163,8 @@ def check_setup(plan: Plan, setup: str, version_file: str) -> None:
         if ast.unparse(node.func).split(".")[-1] == "setup"
     ):
         plan.review.append(
-            "setup.py: import get_version from ionbus_build.version and pass version=get_version() to setup()"
+            "setup.py: import get_version from ionbus_build.version "
+            "and pass version=get_version() to setup()"
         )
     if version_file != "_version.py" and version_file not in setup:
         plan.review.append(
@@ -167,7 +181,8 @@ def check_metadata(plan: Plan, data: dict[str, Any], bootstrap: bool) -> None:
         "setuptools.build_meta:__legacy__",
     ):
         raise ConfigurationError(
-            f"Unsupported backend {backend}. Configure its version hook manually."
+            f"Unsupported backend {backend}. Configure its version "
+            "hook manually."
         )
     requires = strings(system.get("requires", []), "build-system.requires")
     build = {
@@ -178,7 +193,8 @@ def check_metadata(plan: Plan, data: dict[str, Any], bootstrap: bool) -> None:
         "ionbus-build" not in build and not bootstrap
     ):
         plan.review.append(
-            f"{TOML}: include setuptools, wheel and ionbus-build in [build-system].requires"
+            f"{TOML}: include setuptools, wheel and ionbus-build in "
+            "[build-system].requires"
         )
     tool = table(data, "tool")
     if any(
@@ -190,54 +206,30 @@ def check_metadata(plan: Plan, data: dict[str, Any], bootstrap: bool) -> None:
         )
     if "version" in project or "version" not in project.get("dynamic", []):
         plan.review.append(
-            f'{TOML}: remove any fixed version and add "version" to [project].dynamic'
+            f'{TOML}: remove any fixed version and add "version" to '
+            "[project].dynamic"
         )
     readme = project.get("readme")
     if isinstance(readme, dict):
         readme = readme.get("file")
     if isinstance(readme, str) and read(plan.root, readme) is None:
         plan.review.append(f"{TOML}: missing README {readme}")
-
-
-def check_ignore(plan: Plan, version_file: str) -> None:
-    name = ".gitignore"
-    current = read(plan.root, name)
-    template = templates.ignores(version_file)
-    if current is None:
-        plan.add(name, template)
-        return
-    plan.keep.append(name)
-    lines = {line.strip().strip("/") for line in current.splitlines()}
-    missing = [
-        line
-        for line in template.splitlines()
-        if line and not line.startswith("#") and line.strip("/") not in lines
-    ]
-    if missing:
-        plan.review.append(f"{name}: add {' '.join(missing)}")
-        plan.patches[name] = (
-            current,
-            current.rstrip("\n") + "\n" + "\n".join(missing) + "\n",
-        )
+    elif isinstance(readme, str):
+        plan.keep.append(readme)
+    license_spec = project.get("license")
+    if isinstance(license_spec, dict) and isinstance(
+        license_spec.get("file"), str
+    ):
+        name = license_spec["file"]
+        if read(plan.root, name) is None:
+            plan.review.append(f"{TOML}: missing license {name}")
+        else:
+            plan.keep.append(name)
 
 
 def check_git(plan: Plan, prefix: str) -> None:
     root = plan.root
-    if not (root / ".git").exists():
-        plan.notes.append(
-            "No Git repository here. Initialize one before releasing."
-        )
-        return
     try:
-        if not _git(root, "ls-files", "--", ".gitignore") or _git(
-            root,
-            "--no-optional-locks",
-            "status",
-            "--porcelain",
-            "--",
-            ".gitignore",
-        ):
-            plan.notes.append("Ignore rules are not committed.")
         if not _git(root, "rev-list", "-1", "--all"):
             plan.notes.append(
                 "No Git commits yet. See the first-build override."
@@ -259,7 +251,15 @@ def plan_project(root: Path, args: argparse.Namespace) -> Plan:
         raise ConfigurationError("Setup requires Python 3.11+")
     import tomllib
 
+    if (
+        not (root / ".git").exists()
+        or Path(_git(root, "rev-parse", "--show-toplevel")).resolve() != root
+    ):
+        raise ConfigurationError("Run from the Git repository root")
     plan = Plan(root)
+    for path in ("MANIFEST.in", "setup.cfg", "LICENSE"):
+        if read(root, path) is not None:
+            plan.keep.append(path)
     if (root / "setup.cfg").exists():
         plan.notes.append(
             "Check existing setup.cfg for conflicting setuptools settings."
@@ -268,7 +268,7 @@ def plan_project(root: Path, args: argparse.Namespace) -> Plan:
     data = tomllib.loads(raw) if raw is not None else {}
     project = table(data, "project")
     settings = table(table(data, "tool"), "ionbus-build")
-    src, init = layout(root)
+    src, init = layout(plan)
     existing_name = project.get("name")
     if existing_name and args.name and args.name != existing_name:
         raise ConfigurationError("--name conflicts with project.name")
@@ -296,18 +296,32 @@ def plan_project(root: Path, args: argparse.Namespace) -> Plan:
     )
     if not existing_name and not args.name:
         plan.notes.append(
-            "Distribution name inferred from the directory. Confirm before creating files."
+            "Distribution name inferred from the directory. Confirm "
+            "before creating files."
         )
-    safe_path(root, version_file)
+    if not src and root.name != module:
+        plan.review.append(
+            f"Rename repository directory to {module} for submodule imports"
+        )
+    if read(root, version_file) is None:
+        if args.command == "init":
+            plan.add(version_file, templates.VERSION)
+        plan.notes.append(f"Builds create {version_file}. Ignore it in Git.")
+    if "_package_version" in init:
+        helper = version_file.replace("_version.py", "_package_version.py")
+        init += read(root, helper) or ""
+
     if "_version" in init and not re.search(
         r"(ImportError|ModuleNotFoundError|try_import|suppress\()", init
     ):
         plan.notes.append(
-            "Check __init__.py handles a missing _version.py in an unbuilt checkout."
+            "Could not confirm __init__.py handles a missing "
+            "_version.py in an unbuilt checkout."
         )
     elif "__version__" not in init:
         plan.notes.append(
-            "Optional: expose __version__ with an unbuilt checkout fallback in __init__.py."
+            "Optional: expose __version__ with an unbuilt checkout "
+            "fallback in __init__.py."
         )
     minimum = project.get("requires-python")
     if args.requires_python and minimum and args.requires_python != minimum:
@@ -323,7 +337,8 @@ def plan_project(root: Path, args: argparse.Namespace) -> Plan:
         )
     if not minimum and raw is not None:
         plan.review.append(
-            f"{TOML}: set project.requires-python to the supported runtime range"
+            f"{TOML}: set project.requires-python to the supported "
+            "runtime range"
         )
     setup = read(root, "setup.py")
     bootstrap = (
@@ -345,14 +360,27 @@ def plan_project(root: Path, args: argparse.Namespace) -> Plan:
     if raw is None:
         if not python:
             plan.review.append(
-                'Missing pyproject.toml. Supply --requires-python ">=3.9" with your actual runtime minimum.'
+                "Missing pyproject.toml. Supply --requires-python "
+                '">=3.9" with your actual runtime minimum.'
             )
             if args.command == "init":
                 raise ConfigurationError(plan.review[-1])
         else:
+            readme = next(
+                (
+                    p
+                    for p in ("README_PIP.md", "README.md")
+                    if read(root, p) is not None
+                ),
+                None,
+            )
+            if readme:
+                plan.keep.append(readme)
             plan.add(
                 TOML,
-                templates.metadata(name, module, python, uses_file, conda),
+                templates.metadata(
+                    name, module, python, uses_file, conda, readme
+                ),
             )
     else:
         plan.keep.append(TOML)
@@ -380,7 +408,6 @@ def plan_project(root: Path, args: argparse.Namespace) -> Plan:
     else:
         plan.keep.append("setup.py")
         check_setup(plan, setup, version_file)
-    check_ignore(plan, version_file)
     if conda:
         plan_recipe(
             plan,
@@ -395,14 +422,17 @@ def plan_project(root: Path, args: argparse.Namespace) -> Plan:
         if (
             raw is not None
             and not bootstrap
+            and "conda_channels" not in settings
             and (not config or "ionbus" not in config.channels)
         ):
             plan.review.append(
-                f'{TOML}: check dependency channels, e.g. [tool.ionbus-build] conda_channels = ["conda-forge", "ionbus"]'
+                f"{TOML}: check dependency channels, e.g. "
+                '[tool.ionbus-build] conda_channels = ["conda-forge", "ionbus"]'
             )
         if not config or not config.account:
             plan.notes.append(
-                "Conda publishing only: set anaconda_user to your own account before uploading."
+                "Conda publishing only: set anaconda_user to your "
+                "own account before uploading."
             )
     if (
         conda
@@ -411,8 +441,19 @@ def plan_project(root: Path, args: argparse.Namespace) -> Plan:
         and config.outputs == (name,)
     ):
         plan.review.append(
-            f'{TOML}: set conda_outputs = ["{name.lower()}"] for lowercase Conda filenames'
+            f'{TOML}: set conda_outputs = ["{name.lower()}"] for '
+            "lowercase Conda filenames"
         )
+    inspect_inputs(
+        plan,
+        module,
+        bool(src),
+        version_file,
+        settings,
+        setup or plan.files.get("setup.py", ""),
+        args.files,
+        args.command == "check",
+    )
     check_git(plan, config.policy.tag_prefix if config else "")
     return plan
 

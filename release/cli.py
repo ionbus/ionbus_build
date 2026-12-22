@@ -48,8 +48,13 @@ def _parser() -> argparse.ArgumentParser:
         )
         setup.add_argument(
             "--requirements-file",
+            action=argparse.BooleanOptionalAction,
+            help="Use requirements.txt by default for new metadata",
+        )
+        setup.add_argument(
+            "--files",
             action="store_true",
-            help="Use requirements.txt for runtime dependencies",
+            help="Preview package contents",
         )
         setup.add_argument(
             "--diff",
@@ -185,6 +190,12 @@ def _artifacts(
             )
             uploads.append(f"python -m twine upload {wheel} {source} (PyPI)")
     if conda:
+        if building:
+            from .dependencies import RUN_KEY, runtime
+
+            recipe = config.root / config.recipe / "meta.yaml"
+            if RUN_KEY in recipe.read_text(encoding="utf-8"):
+                print("Conda runtime:", runtime(config.root))
         if find_spec("conda_package_streaming") is None:
             errors.append("Missing conda-package-streaming for verification")
         directory = "dist/conda-local" if args.allow_dirty else "dist/conda"

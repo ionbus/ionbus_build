@@ -59,7 +59,7 @@ ignore_issue_references=false""",
     cfg = load_config(project)
     assert cfg.policy.rules == tags.VersionRules.LEGACY
     assert (
-        cfg.channels == ("ionbus", "conda-forge") and cfg.account == "ionbus"
+        cfg.channels == ("conda-forge", "ionbus") and cfg.account == "ionbus"
     )
     assert cfg.import_name == "other"
     git(project, "commit", "-am", "configure release")
@@ -229,7 +229,7 @@ def test_conda(project: Path, capsys: pytest.CaptureFixture[str]) -> None:
     out = capsys.readouterr().out
     assert "dist/conda-local/" in out and "dist/conda/" not in out
     assert "extra-1.2.3-" in out and "base-1.2.3-" in out
-    assert "-c ionbus -c conda-forge" in out
+    assert "-c conda-forge -c ionbus" in out
     assert not (project / "dist").exists()
 
 

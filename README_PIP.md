@@ -6,8 +6,9 @@ archive and Conda packages, and uploads them to the requested destinations.
 Without a Conda recipe, it builds Python distributions only.
 
 Start with the [setup checklist](https://github.com/ionbus/ionbus_build#minimum-setup-checklist).
-Setuptools can read runtime dependencies from `pyproject.toml` or a
-configured `requirements.txt`. Conda uses its own recipe.
+The 1.0 templates use one `requirements.txt` for Python and Conda runtime
+dependencies. Use `--no-requirements-file` for inline project dependencies.
+The Conda recipe supplies its own summary and build tools.
 
 ## Installation
 
@@ -15,7 +16,7 @@ For building and publishing to both Conda and PyPI, we recommend the
 Conda release package on Python 3.11+.
 
 ```bash
-conda install -c ionbus -c conda-forge ionbus-build-release
+conda install -c conda-forge -c ionbus ionbus-build-release
 ```
 
 For Python builds and PyPI uploads with pip, install Git and your
@@ -33,7 +34,7 @@ through Conda or Pixi. For Anaconda.org uploads,
 available separately on PyPI. The Conda release package includes both.
 
 For just the version and tag APIs, use
-`conda install -c ionbus -c conda-forge ionbus-build` or
+`conda install -c conda-forge -c ionbus ionbus-build` or
 `python -m pip install ionbus-build`. See the
 [release setup](https://github.com/ionbus/ionbus_build#quick-start)
 for Pixi and publishing credentials.
@@ -48,6 +49,9 @@ ionbus-build init --requires-python ">=3.9" --conda --dry-run
 ```
 
 Omit `--dry-run` to create missing files. Existing files stay unchanged.
+Use `ionbus-build check --files` to preview Python files in all subdirectories
+and any data selected in `pyproject.toml`. Keep `_version.py` ignored and
+track the setup inputs, including the selected README.
 Review [setup options and exit codes](https://github.com/ionbus/ionbus_build#check-or-create-packaging-files)
 before publishing.
 
@@ -59,7 +63,7 @@ any fixed `version` when you make it dynamic.
 
 ```toml
 [build-system]
-requires = ["setuptools>=71", "wheel", "ionbus-build>=0.0.1.0,<2"]
+requires = ["setuptools>=71", "wheel", "ionbus-build>=1.0,<2"]
 build-backend = "setuptools.build_meta"
 
 [project]

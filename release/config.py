@@ -119,10 +119,13 @@ def load_config(root: Path) -> Config:
     tool = data.get("tool", {})
     if not isinstance(tool, dict):
         raise ConfigurationError("Expected a [tool] table")
+    from .files import KEYS, rules
+
     cfg = _table(
         tool.get("ionbus-build", {}),
         "ionbus-build",
         {
+            *KEYS,
             "profile",
             "version",
             "import_name",
@@ -134,6 +137,7 @@ def load_config(root: Path) -> Config:
             "branch",
         },
     )
+    rules(cfg)
     profile = cfg.get("profile", "default")
     if profile not in ("default", "ionbus"):
         raise ConfigurationError("Expected profile 'default' or 'ionbus'")
@@ -154,7 +158,7 @@ def load_config(root: Path) -> Config:
             "conda_recipe must be a path within the project"
         )
     account = cfg.get("anaconda_user", "ionbus" if ionbus else None)
-    channels = ["ionbus", "conda-forge"] if ionbus else ["conda-forge"]
+    channels = ["conda-forge", "ionbus"] if ionbus else ["conda-forge"]
     branch = cfg.get("branch", "main")
     if not isinstance(branch, str) or not all(
         _NAME.fullmatch(part) for part in branch.split("/")

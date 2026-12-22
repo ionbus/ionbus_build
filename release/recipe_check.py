@@ -8,6 +8,7 @@ from pathlib import Path
 from ..version import _key
 from . import templates
 from .config import ConfigurationError
+from .dependencies import RUN_KEY, conda_spec
 from .setup_plan import Plan, read
 
 PYTHON_RANGE = re.compile(r">=\d+\.\d+(?:\.\d+)?(?:, *<\d+(?:\.\d+){0,2})?")
@@ -32,7 +33,7 @@ def plan_recipe(
     name: str,
     module: str,
     python: str | None,
-    deps: list[str],
+    deps: list[tuple[str, str, str]],
     setup: str,
     bootstrap: bool,
 ) -> None:
@@ -40,11 +41,13 @@ def plan_recipe(
     if existing is None:
         if compiled(plan.root, setup):
             raise ConfigurationError(
-                "Native sources detected. Supply a platform-specific recipe manually."
+                "Native sources detected. Supply a "
+                "platform-specific recipe manually."
             )
         if not python or not PYTHON_RANGE.fullmatch(python):
             raise ConfigurationError(
-                'A supported Python range is required to generate a recipe. Set --requires-python ">=3.9" or review the recipe manually.'
+                "A supported Python range is required to generate a "
+                'recipe. Set --requires-python ">=3.9" or review the recipe manually.'
             )
         if path != "conda-recipe/meta.yaml":
             raise ConfigurationError(
@@ -52,7 +55,7 @@ def plan_recipe(
             )
         plan.add(
             path,
-            templates.recipe(name, module, python.replace(" ", ""), deps),
+            templates.recipe(name, module, python.replace(" ", "")),
         )
         existing = plan.files[path]
     else:
@@ -87,6 +90,20 @@ def plan_recipe(
         plan.review.append(
             f"{path}: confirm run includes the supported Python runtime"
         )
-    for dep in deps:
-        if _key(dep) not in run:
+    for row in deps:
+        if RUN_KEY in active:
+            try:
+                spec = conda_spec(*row)
+                if spec:
+                    plan.notes.append(f"Conda run: {spec}")
+            except ConfigurationError as exc:
+                plan.review.append(str(exc))
+            continue
+        match = re.match(r"[\w.-]+", row[1] or row[2])
+        if not match or row[2] == "skip":
+            continue
+        dep = row[2] or match[0]
+        if _key(dep) not in run and not (
+            _key(dep) == "DUCKDB" and "PYTHON_DUCKDB" in run
+        ):
             plan.review.append(f"{path}: verify Conda run mapping for {dep}")

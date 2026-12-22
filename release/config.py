@@ -110,14 +110,48 @@ def _policy(value: Any) -> VersionPolicy:
         raise ConfigurationError(str(exc)) from exc
 
 
+def _generated_sdist_config(root: Path, path: Path) -> bool:
+    """Allow only the inert egg-info settings setuptools writes into sdists."""
+    from ..version import _archive_version
+
+    git = root / ".git"
+    if (
+        git.exists()
+        or git.is_symlink()
+        or path.is_symlink()
+        or not path.is_file()
+        or (root / "PKG-INFO").is_symlink()
+        or not _archive_version(root)
+    ):
+        return False
+    # Match only setuptools' two generated defaults. Even an egg_info
+    # section can otherwise change the version through tag_build.
+    return bool(
+        re.fullmatch(
+            rb"\s*\[egg_info\]\s+tag_build[ \t]*=[ \t]*\r?\n"
+            rb"\s*tag_date[ \t]*=[ \t]*0\s*",
+            path.read_bytes(),
+        )
+    )
+
+
+def validate_backend_files(root: Path) -> None:
+    """Reject other packaging inputs before setup planning or delegation."""
+    for name in ("setup.py", "MANIFEST.in", "setup.cfg"):
+        path = root / name
+        if not path.exists() and not path.is_symlink():
+            continue
+        if name == "setup.cfg" and _generated_sdist_config(root, path):
+            continue
+        raise ConfigurationError(
+            f"{BACKEND} conflicts with {name}. Keep setuptools.build_meta "
+            f"or move the settings into pyproject.toml and remove {name}."
+        )
+
+
 def _validate_backend(root: Path, project: dict, tool: dict) -> None:
     """Reject competing build inputs before invoking setuptools."""
-    if (root / "setup.py").exists() or (root / "setup.py").is_symlink():
-        raise ConfigurationError(
-            "ionbus_build.backend conflicts with setup.py. "
-            "Keep setuptools.build_meta or migrate the script's "
-            "settings into pyproject.toml and remove setup.py."
-        )
+    validate_backend_files(root)
     dynamic = project.get("dynamic", [])
     if (
         "version" in project
@@ -138,14 +172,19 @@ def _validate_backend(root: Path, project: dict, tool: dict) -> None:
         or "setuptools-git-versioning" in tool
     ):
         raise ConfigurationError("Remove competing version providers")
-    if {
+    conflicts = {
         "packages",
         "package-dir",
         "py-modules",
         "package-data",
         "include-package-data",
-    } & st.keys():
+        "data-files",
+        "script-files",
+    } & {key.replace("_", "-") for key in st}
+    if conflicts:
         raise ConfigurationError(
+            f"{BACKEND} conflicts with [tool.setuptools] "
+            f"{', '.join(sorted(conflicts))}. "
             "Use [tool.ionbus-build] for file selection or keep "
             "setuptools.build_meta for custom package discovery."
         )

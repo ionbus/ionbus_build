@@ -25,6 +25,7 @@ from .config import (
     ConfigurationError,
     _name,
     load_config,
+    validate_backend_files,
 )
 from .dependencies import REQ, entries, sources
 from .layout import package_root
@@ -413,10 +414,12 @@ def plan_project(root: Path, args: argparse.Namespace) -> Plan:
     )
     config = load_config(root) if raw is not None and existing_name else None
     use_backend = (
-        setup is None and not bootstrap and "setup.cfg" not in plan.keep
+        setup is None and not bootstrap
         if raw is None
         else table(data, "build-system").get("build-backend") == BACKEND
     )
+    if use_backend and config is None:
+        validate_backend_files(root)
     uses_file, deps = dependencies(
         plan, data, raw is None, args.requirements_file
     )
@@ -455,10 +458,6 @@ def plan_project(root: Path, args: argparse.Namespace) -> Plan:
         plan.keep.append(TOML)
         if not existing_name:
             plan.review.append(f'{TOML}: set [project].name = "{name}"')
-        if use_backend and setup is not None:
-            raise ConfigurationError(
-                "Remove setup.py or keep setuptools.build_meta"
-            )
         if config and config.import_name != module:
             plan.review.append(
                 f'{TOML}: set [tool.ionbus-build].import_name = "{module}"'

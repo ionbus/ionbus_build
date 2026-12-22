@@ -5,8 +5,9 @@ creates a wheel and source archive for PyPI alongside a Conda package.
 Both builds share a Git version and use `pyproject.toml` as the
 **single source of truth** for packaging. New projects use
 [`ionbus_build.backend`](README_SETUP.md#1-declare-the-build-dependency)
-to generate the version and select files. You can skip `setup.py`,
-`requirements.txt` and a hand-written Conda recipe. Use
+to generate the version and select files. Keep `setup.py`, `setup.cfg`
+and `MANIFEST.in` out of these projects. You can skip `requirements.txt`
+and a hand-written Conda recipe. Use
 [Conda overrides](README_SETUP.md#conda-source-files) for differences
 between package formats.
 

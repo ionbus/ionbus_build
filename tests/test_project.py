@@ -530,6 +530,10 @@ def test_legacy_file_import() -> None:
 def test_manifest_review(
     flat: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    # Legacy setuptools projects keep their existing review workflow.
+    from ionbus_build.release.templates import setup
+
+    (flat / "setup.py").write_text(setup("tiny_tools", False))
     manifest = flat / "MANIFEST.in"
     manifest.write_text("exclude helpers.py\n")
     assert run(INIT) == 1

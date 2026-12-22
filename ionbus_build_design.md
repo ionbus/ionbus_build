@@ -303,7 +303,15 @@ can load the entry point without reading any project files.
 
 Resolve the version before selecting files. Apply the package mapping
 and build commands before automatic discovery. Reject competing version
-and discovery configuration and a root `setup.py` before delegation.
+and discovery configuration, including setuptools `data-files` and
+`script-files`. Reject root `setup.py`, `setup.cfg` and `MANIFEST.in`
+before delegation. Only extracted sdists with versioned `PKG-INFO`
+and no `.git` may contain setuptools' generated `setup.cfg` with the
+default `[egg_info]` values. Preserve legacy setuptools behavior.
+
+Require plugin execution for metadata preparation and artifact builds.
+Dependency discovery may return requirements without invoking the plugin.
+Always validate the project and reset the hook context.
 The backend supports flat and single-package `src/` layouts. Keep
 Python 3.11+ for builds and preserve consumer runtime minimums.
 

@@ -84,7 +84,8 @@ dynamic = ["version"]
 
 IonBus repositories double as importable Git submodules. Their root
 contains `__init__.py` and the package modules. The backend supplies
-the root mapping and writes `_version.py`. No `setup.py` is needed.
+the root mapping and writes `_version.py`. Keep `setup.py`, `setup.cfg`
+and `MANIFEST.in` out of the checkout when using this backend.
 Existing projects using `setuptools.build_meta` can keep their scripts.
 [Review migration steps](https://github.com/ionbus/ionbus_build/blob/main/README_SETUP.md#migrating-an-existing-setuppy)
 before switching. Keep the license file in Git.

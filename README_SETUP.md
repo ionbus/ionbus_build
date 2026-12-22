@@ -182,11 +182,22 @@ build outputs, egg metadata, `venv` and `node_modules` are skipped.
 build inputs. A custom setup script can choose different files, so inspect
 its wheel. Production builds use a tracked export.
 
-Both `check` and `init` flag an existing `MANIFEST.in` for review and leave
-it untouched. Setuptools can add or remove source files through that file.
-Compare the source archive and a wheel built from it with `check --files`.
-Move package selection rules into `[tool.ionbus-build]` and verify that
-source-only build inputs are still present before removing the manifest.
+**Keep one packaging configuration.** With `ionbus_build.backend`, keep
+`setup.py`, `setup.cfg` and `MANIFEST.in` out of the project root. The
+backend, `check` and `init` reject these files, even when empty. The setup
+commands leave conflicting files untouched. Use `[tool.ionbus-build]` for
+package files and `[project.scripts]` for console entry points. The backend
+rejects `[tool.setuptools]` settings such as `py-modules`, `data-files`
+and `script-files` that could install files outside those rules.
+
+Setuptools writes a small `setup.cfg` into source distributions. When
+building from an extracted archive with versioned `PKG-INFO` and no
+`.git`, the backend accepts only the generated `[egg_info]` defaults
+(empty `tag_build` and `tag_date = 0`). Leave this file in the archive.
+
+Existing `setuptools.build_meta` projects can keep their own files.
+For those projects, `check` and `init` still flag `MANIFEST.in` for review.
+Compare the source archive and wheel before migrating file rules.
 
 **Exit codes.** `0` means no outstanding setup checks, `1` means missing
 files or manual review (including files a preview would create), and `2`
@@ -379,7 +390,8 @@ archive. Move any custom metadata, entry points and file rules into
 the backend cannot express.
 
 In a disposable checkout, switch the build requirements and backend
-together, remove the consumer script and run `ionbus-build check --files`.
+together. Remove the migrated `setup.py`, `setup.cfg` and `MANIFEST.in`
+if present, then run `ionbus-build check --files`.
 Build again and compare the installed files, versions and dependencies.
 The backend rejects a root `setup.py` before setuptools can execute it.
 It also rejects competing version providers and package discovery settings.

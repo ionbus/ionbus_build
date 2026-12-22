@@ -60,6 +60,8 @@ def test_conflicting_script_never_runs(consumer: Path) -> None:
     [
         '[tool.setuptools.dynamic]\nversion={attr="sample_tools.__version__"}',
         '[tool.setuptools]\npackages=["sample_tools"]',
+        '[tool.setuptools.data-files]\n"share/demo"=["notes.txt"]',
+        '[tool.setuptools]\nscript-files=["run.sh"]',
         "[tool.setuptools_scm]",
     ],
 )
@@ -78,9 +80,12 @@ def test_legacy_setup(consumer: Path, helper: Path) -> None:
     )
     assert run(["init"]) == 0
     script = consumer / "setup.py"
+    cfg = consumer / "setup.cfg"
+    cfg.write_text("[options]\nzip_safe = False\n")
     before = script.read_bytes()
     assert run(["init"]) == 0
     assert script.read_bytes() == before
+    assert cfg.read_text() == "[options]\nzip_safe = False\n"
     subprocess.run(
         [sys.executable, "-m", "build", "--wheel", "--no-isolation"],
         check=True,
@@ -187,16 +192,104 @@ def test_license_inputs(
     assert run(["check"]) == 0
 
 
-def test_missing_plugin_fails_closed(
-    consumer: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    "hook",
+    [
+        "get_requires_for_build_sdist",
+        "get_requires_for_build_wheel",
+        "get_requires_for_build_editable",
+    ],
+)
+def test_discovery_without_plugin(
+    consumer: Path, monkeypatch: pytest.MonkeyPatch, hook: str
 ) -> None:
     from setuptools import build_meta
 
-    monkeypatch.setattr(build_meta, "get_requires_for_build_wheel", list)
-    with pytest.raises(ConfigurationError, match="did not run"):
-        backend.get_requires_for_build_wheel()
-    # Failed builds must not leave the plugin active in this process.
+    monkeypatch.setattr(build_meta, hook, lambda: ["extra"])
+    assert getattr(backend, hook)() == ["extra"]
     backend.finalize_distribution(object())
+
+
+@pytest.mark.parametrize(
+    "hook",
+    [
+        "build_sdist",
+        "build_wheel",
+        "build_editable",
+        "prepare_metadata_for_build_wheel",
+        "prepare_metadata_for_build_editable",
+    ],
+)
+def test_missing_plugin_fails_closed(
+    consumer: Path, monkeypatch: pytest.MonkeyPatch, hook: str
+) -> None:
+    from setuptools import build_meta
+
+    monkeypatch.setattr(build_meta, hook, str)
+    with pytest.raises(ConfigurationError, match="did not run"):
+        getattr(backend, hook)()
+    backend.finalize_distribution(object())
+
+
+GENERATED_CFG = "[egg_info]\ntag_build = \ntag_date = 0\n\n"
+
+
+@pytest.mark.parametrize("name", ["setup.cfg", "MANIFEST.in"])
+def test_checkout_rejects_extra_files(consumer: Path, name: str) -> None:
+    path = consumer / name
+    path.write_text(
+        GENERATED_CFG if name == "setup.cfg" else "include notes.txt"
+    )
+    # Even stale archive metadata cannot override a checkout's rules.
+    (consumer / "PKG-INFO").write_text("Version: 1.2.3\n")
+    for cmd in ("init", "check"):
+        assert run([cmd]) == 2
+    with pytest.raises(ConfigurationError, match=name):
+        backend.get_requires_for_build_wheel()
+    assert path.is_file()
+
+
+@pytest.mark.parametrize("name", ["setup.cfg", "MANIFEST.in"])
+def test_new_project_preserves_conflicts(
+    repo: Path, name: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(repo)
+    (repo / name).touch()
+    assert (
+        run(["init", "--requires-python", ">=3.9", "--import-name", "demo"])
+        == 2
+    )
+    assert (repo / name).is_file()
+    assert not (repo / "pyproject.toml").exists()
+    assert not (repo / "setup.py").exists()
+
+
+def test_sdist_exception_is_narrow(consumer: Path, tmp_path: Path) -> None:
+    root = tmp_path / "archive"
+    root.mkdir()
+    (root / "pyproject.toml").write_bytes(
+        (consumer / "pyproject.toml").read_bytes()
+    )
+    cfg = root / "setup.cfg"
+    cfg.write_text(GENERATED_CFG)
+    with pytest.raises(ConfigurationError, match="setup.cfg"):
+        load_config(root)
+    (root / "PKG-INFO").write_text("Name: sample-tools\nVersion: 1.2.3.4\n")
+    assert load_config(root).use_backend
+    for content in (
+        "",
+        "[options]\npy_modules = helpers",
+        GENERATED_CFG + "[metadata]\n",
+        GENERATED_CFG.replace("tag_build = ", "tag_build = .post2"),
+        GENERATED_CFG.replace("tag_date = 0", "tag_date = 1"),
+    ):
+        cfg.write_text(content)
+        with pytest.raises(ConfigurationError, match="setup.cfg"):
+            load_config(root)
+    cfg.write_text(GENERATED_CFG)
+    (root / "MANIFEST.in").touch()
+    with pytest.raises(ConfigurationError, match="MANIFEST.in"):
+        load_config(root)
 
 
 def test_release_checks_plugin_before_tagging(

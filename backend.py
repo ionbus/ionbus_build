@@ -66,7 +66,8 @@ def _delegate(name: str) -> Callable[..., Any]:
         token = _active.set(configure)
         try:
             result = getattr(build_meta, name)(*args, **kwargs)
-            if not applied:
+            # Dependency discovery may finish without running setup.
+            if not applied and not name.startswith("get_requires_for_build_"):
                 raise ConfigurationError(
                     "Setuptools did not run the IonBus Build plugin. "
                     "Install ionbus-build in the build environment."

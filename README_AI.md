@@ -125,7 +125,11 @@ supported Python versions. Preserve unrelated settings and local edits.
 Use `build-backend = "ionbus_build.backend"` for new consumers. The
 backend delegates to setuptools and activates file selection only during
 its own hooks. Preserve existing backends unless migration was requested.
-Reject combining this backend with a root `setup.py`.
+Keep `setup.py`, `setup.cfg` and `MANIFEST.in` out of the root when using
+this backend. Move file rules to `[tool.ionbus-build]` and entry points
+to `[project.scripts]`. The backend rejects setuptools `data-files` and
+`script-files`. Preserve the generated `[egg_info]` defaults in extracted
+source distributions. Verify a wheel built from the archive.
 
 ### 3. Declare the helper
 

@@ -126,8 +126,9 @@ ionbus-build release send --push
   must contain the generated `_version.py`. Configure `import_name` if
   the module name differs from the normalized distribution name.
 - **Conda** builds require `conda-build`. See the
-  [working recipe](conda-recipe/meta.yaml) for version lookup. In a consuming
-  package, also add `ionbus-build >=1.0,<2` to `host`. Set `IONBUS_BUILD_TMPDIR` to
+  [consumer recipe](README_SETUP.md#conda-source-files) for version lookup.
+  Include `python >=3.11`, `setuptools >=84`, `pip`, `wheel` and
+  `ionbus-build >=1.0.2.0,<2` in `host`. Set `IONBUS_BUILD_TMPDIR` to
   an existing directory outside the checkout for a shorter temporary
   path. The tool checks the rendered outputs, disables automatic uploads
   and saves verified files under `dist/conda/<subdir>/`. Recipes using

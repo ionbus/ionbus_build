@@ -126,9 +126,9 @@ as a side effect.
 
 ### 3. Declare the helper
 
-Add `ionbus-build>=1.0,<2` to `[build-system].requires`. Keep existing setuptools
-and wheel requirements. In `[project]`, keep `name`, remove a static
-`version` and add `"version"` to `dynamic` once. Remove competing version
+For IonBus consumers, include `setuptools>=84`, `wheel` and
+`ionbus-build>=1.0.2.0,<2` in `[build-system].requires`. In `[project]`,
+keep `name`, remove a static `version` and add `"version"` to `dynamic` once. Remove competing version
 providers after checking their other uses. Only add a runtime dependency if
 the shipped code imports the helper.
 
@@ -219,9 +219,9 @@ assert next_version("v1.2.3", "Fix rounding #bugfix", policy=policy) == "1.2.4"
 ### 8. Check Conda if present
 
 See the [bootstrap recipe](conda-recipe/meta.yaml) for version lookup.
-For consumers add `ionbus-build >=1.0,<2` to the host environment for
-non-isolated builds. Preserve runtime pins. Feed the selected version to
-recipe rendering and the Python build. For `example-tools`, a recipe can
+For non-isolated consumer builds include `python >=3.11`, `setuptools >=84`,
+`wheel`, `pip` and `ionbus-build >=1.0.2.0,<2` in the host environment.
+Preserve runtime pins. Feed the selected version to recipe rendering and the Python build. For `example-tools`, a recipe can
 read the required value with `{% set version =
 environ["IONBUS_BUILD_VERSION_EXAMPLE_TOOLS"] %}`. The Python build also
 accepts Conda's `PKG_VERSION` when `PKG_NAME` matches. Keep existing release
@@ -371,13 +371,13 @@ git diff --check
 
 The two excluded test groups exercise pushes to local bare repositories.
 For the minimum setuptools check, run the consumer builds against both the
-installed backend and an isolated setuptools 71.0.0 target. The helper
+installed backend and an isolated setuptools 84.0.0 target. The helper
 itself continues to build with the environment's newer setuptools.
 
 ```bash
 minimum=$(mktemp -d)
-python -m pip install --target "$minimum" --no-deps setuptools==71.0.0
-IONBUS_TEST_SETUPTOOLS71="$minimum" python -m pytest -q tests/test_project.py
+python -m pip install --target "$minimum" --no-deps setuptools==84.0.0
+IONBUS_TEST_SETUPTOOLS84="$minimum" python -m pytest -q tests/test_project.py
 ```
 
 Keep [README_PIP.md](README_PIP.md) concise and accurate for PyPI.

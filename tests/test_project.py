@@ -57,10 +57,12 @@ def test_read_only_then_repeat(
     assert (cfg.name, cfg.import_name) == ("tiny-tools", "tiny_tools")
     assert cfg.account is None
     assert cfg.channels == ("conda-forge", "ionbus")
-    assert (
-        "IONBUS_BUILD_VERSION_TINY_TOOLS"
-        in (flat / "conda-recipe/meta.yaml").read_text()
-    )
+    assert "setuptools>=84" in (flat / "pyproject.toml").read_text()
+    recipe = (flat / "conda-recipe/meta.yaml").read_text()
+    assert "IONBUS_BUILD_VERSION_TINY_TOOLS" in recipe
+    host, runtime_deps = recipe.split("  run:", 1)
+    assert "python >=3.11" in host and "setuptools >=84" in host
+    assert "python >=3.9" in runtime_deps and "setuptools" not in runtime_deps
     assert "/dist/" in (flat / ".gitignore").read_text()
     assert "/build/" in (flat / ".gitignore").read_text()
     git(flat, "add", ".")
@@ -185,8 +187,8 @@ def test_no_ambiguous_packages(flat: Path) -> None:
 # Keep default test runs offline. Exercise the minimum in a separate
 # target directory without downgrading the helper's own build backend.
 BACKENDS = ["installed"]
-if os.environ.get("IONBUS_TEST_SETUPTOOLS71"):
-    BACKENDS.append("71.0.0")
+if os.environ.get("IONBUS_TEST_SETUPTOOLS84"):
+    BACKENDS.append("84.0.0")
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
@@ -249,7 +251,7 @@ def test_real_build(
     )
     if backend != "installed":
         env["PYTHONPATH"] = os.pathsep.join(
-            [os.environ["IONBUS_TEST_SETUPTOOLS71"], str(helper)]
+            [os.environ["IONBUS_TEST_SETUPTOOLS84"], str(helper)]
         )
         subprocess.run(
             [
@@ -305,7 +307,9 @@ def test_proposed_edits_are_read_only(
     assert run(INIT) == 0
     capsys.readouterr()
     file = flat / "pyproject.toml"
-    file.write_text(file.read_text().replace(', "ionbus-build>=1.0,<2"', ""))
+    file.write_text(
+        file.read_text().replace(', "ionbus-build>=1.0.2.0,<2"', "")
+    )
     (flat / ".gitignore").write_text("# local rules\n")
     before = snapshot(flat)
     assert run(["check", "--conda", "--diff"]) == 1
@@ -328,7 +332,7 @@ def test_never_assume_conda_host_from_runtime(flat: Path) -> None:
     assert run([*INIT, "--conda"]) == 0
     recipe = flat / "conda-recipe/meta.yaml"
     recipe.write_text(
-        recipe.read_text().replace("    - ionbus-build >=1.0,<2", "")
+        recipe.read_text().replace("    - ionbus-build >=1.0.2.0,<2", "")
         + "    # ionbus-build\n"
     )
     assert run(["check"]) == 1
@@ -361,7 +365,7 @@ def helper(tmp_path_factory: pytest.TempPathFactory) -> Path:
         [sys.executable, "-m", "build", "--wheel", "--no-isolation"],
         cwd=path / "ionbus_build",
         check=True,
-        env=dict(os.environ, IONBUS_BUILD_VERSION_IONBUS_BUILD="1.0"),
+        env=dict(os.environ, IONBUS_BUILD_VERSION_IONBUS_BUILD="1.0.2.0"),
     )
     with zipfile.ZipFile(
         next((path / "ionbus_build/dist").glob("*.whl"))

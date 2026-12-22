@@ -289,14 +289,13 @@ Keep these imports stable for 1.x consumers. Both calls require Python
 
 ### Setuptools configuration
 
-Start with setuptools and keep `version` dynamic in `[project]`. Retain
-existing IonBus setuptools constraints during migration, including
-Flapi's higher minimum. Recommend a tested lower bound to outside
-projects. For example, a consuming project could use this configuration.
+Start with setuptools and keep `version` dynamic in `[project]`. Use
+Python 3.11+ and setuptools 84+ to build IonBus packages. Keep the
+runtime Python minimum independent of the build tools.
 
 ```toml
 [build-system]
-requires = ["setuptools>=71", "wheel", "ionbus-build>=1.0,<2"]
+requires = ["setuptools>=84", "wheel", "ionbus-build>=1.0.2.0,<2"]
 build-backend = "setuptools.build_meta"
 ```
 
@@ -890,7 +889,7 @@ tree. Recipes using a verified sdist retain that explicit input.
 
 Treat `example_flapi_server/ionbus_flapi` as its own Git project when
 checked out as a submodule. Use its tags independently of the example
-server. Keep Flapi's `setuptools>=77.0.3` build requirement.
+server. Use the shared setuptools 84 build minimum.
 
 For Flapi, pass the verified source archive's local file URI through
 `CONDA_SOURCE_SDIST_URL`. Verify and retain all six Conda outputs under
@@ -963,7 +962,7 @@ Prefer Conda packages from `conda-forge` and `ionbus`, including in Pixi
 environments. Keep the release dependencies in the
 [Conda recipe](conda-recipe/meta.yaml) and recommend `ionbus-build-release`
 in the [Quick start](README.md#quick-start). Omit version ranges from installation
-commands. Declare `ionbus-build>=1.0,<2` for generated consumer builds.
+commands. Declare `ionbus-build>=1.0.2.0,<2` for generated consumer builds.
 Versions 0.1.0.0 through 1.0.0.0 push only the tag. The pip alternative
 uses the `release` extra.
 

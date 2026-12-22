@@ -278,7 +278,7 @@ any fixed `[project].version` or competing version provider.
 
 ```toml
 [build-system]
-requires = ["setuptools>=71", "wheel", "ionbus-build>=1.0,<2"]
+requires = ["setuptools>=84", "wheel", "ionbus-build>=1.0.2.0,<2"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -474,9 +474,9 @@ requirements:
   host:
     - python >=3.11
     - pip
-    - setuptools >=71
+    - setuptools >=84
     - wheel
-    - ionbus-build >=1.0,<2
+    - ionbus-build >=1.0.2.0,<2
   run:
     - python >=3.9
 {% for dep in environ["IONBUS_BUILD_CONDA_RUN"].split("|") if dep %}

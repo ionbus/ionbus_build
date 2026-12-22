@@ -28,7 +28,8 @@ def project(repo: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("CONDA_SOURCE_SDIST_URL", "stale")
     (repo / ".gitignore").write_text("dist/\n_version.py\n")
     (repo / "pyproject.toml").write_text(
-        '[project]\nname="sample-dist"\n[tool.ionbus-build]\nprofile="ionbus"\n'
+        '[project]\nname="sample-dist"\n[tool.ionbus-build]\n'
+        'conda_channels=["conda-forge","ionbus"]\nanaconda_user="ionbus"\n'
     )
     git(repo, "add", ".")
     git(repo, "commit", "-qm", "new project")

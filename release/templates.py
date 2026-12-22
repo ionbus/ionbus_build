@@ -17,7 +17,7 @@ def metadata(
 # Review CHECK settings. Follow EDIT instructions for the stated task.
 #   OPTIONAL settings can stay commented out.
 [build-system]
-requires = ["setuptools>=71", "wheel", "ionbus-build>=1.0,<2"]
+requires = ["setuptools>=84", "wheel", "ionbus-build>=1.0.2.0,<2"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -176,9 +176,9 @@ requirements:
   host:
     - python >=3.11
     - pip
-    - setuptools >=71
+    - setuptools >=84
     - wheel
-    - ionbus-build >=1.0,<2
+    - ionbus-build >=1.0.2.0,<2
   # Libraries installed for users. Check Conda names and constraints.
   run:
     # CHECK Match the runtime Python support in pyproject.toml.

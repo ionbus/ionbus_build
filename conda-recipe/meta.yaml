@@ -18,7 +18,7 @@ requirements:
   host:
     - python >=3.11
     - pip
-    - setuptools >=77.0.3
+    - setuptools >=84
     - wheel
   run:
     - python >=3.9
@@ -42,7 +42,7 @@ outputs:
         - python >=3.11
         - git
         - pip
-        - setuptools >=77.0.3
+        - setuptools >=84
         - wheel
         - python-build
         - twine

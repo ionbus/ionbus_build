@@ -97,7 +97,7 @@ def _policy(value: Any) -> VersionPolicy:
 
 
 def load_config(root: Path) -> Config:
-    """Load one project. The neutral profile has no upload account."""
+    """Load one project. The upload account must be set explicitly."""
     if sys.version_info < (3, 11):
         raise RuntimeError(
             "Loading build configuration requires Python 3.11+"
@@ -126,7 +126,6 @@ def load_config(root: Path) -> Config:
         "ionbus-build",
         {
             *KEYS,
-            "profile",
             "version",
             "import_name",
             "conda_recipe",
@@ -138,10 +137,6 @@ def load_config(root: Path) -> Config:
         },
     )
     rules(cfg)
-    profile = cfg.get("profile", "default")
-    if profile not in ("default", "ionbus"):
-        raise ConfigurationError("Expected profile 'default' or 'ionbus'")
-    ionbus = profile == "ionbus"
     module = cfg.get("import_name", name.replace("-", "_"))
     if not isinstance(module, str) or not all(
         x.isidentifier() for x in module.split(".")
@@ -157,8 +152,8 @@ def load_config(root: Path) -> Config:
         raise ConfigurationError(
             "conda_recipe must be a path within the project"
         )
-    account = cfg.get("anaconda_user", "ionbus" if ionbus else None)
-    channels = ["conda-forge", "ionbus"] if ionbus else ["conda-forge"]
+    account = cfg.get("anaconda_user")
+    channels = cfg.get("conda_channels", ["conda-forge"])
     branch = cfg.get("branch", "main")
     if not isinstance(branch, str) or not all(
         _NAME.fullmatch(part) for part in branch.split("/")
@@ -170,7 +165,7 @@ def load_config(root: Path) -> Config:
         module,
         _policy(cfg.get("version", {})),
         Path(recipe),
-        _names(cfg.get("conda_channels", channels), "conda_channels"),
+        _names(channels, "conda_channels"),
         _name(account, "anaconda_user") if account is not None else None,
         _names(cfg.get("conda_outputs", [name]), "conda_outputs"),
         _name(cfg.get("remote", "origin"), "remote"),

@@ -47,7 +47,8 @@ def test_config(project: Path) -> None:
     assert neutral.import_name == "sample_dist"
     configure(
         project,
-        """profile="ionbus"
+        """conda_channels=["conda-forge","ionbus"]
+anaconda_user="ionbus"
 import_name="other"
 [tool.ionbus-build.version]
 tag_prefix="v"
@@ -79,7 +80,8 @@ ignore_issue_references=false""",
     "settings",
     [
         "unknown=2",
-        'profile="missing"',
+        'profile="default"',
+        'profile="ionbus"',
         'conda_recipe="../x"',
         'conda_outputs=["a","a"]',
         'conda_channels="channel"',
@@ -218,7 +220,11 @@ def test_missing_remote_blocks_execution(project: Path) -> None:
 
 
 def test_conda(project: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    configure(project, 'profile="ionbus"\nconda_outputs=["base","extra"]')
+    configure(
+        project,
+        'conda_channels=["conda-forge","ionbus"]\n'
+        'anaconda_user="ionbus"\nconda_outputs=["base","extra"]',
+    )
     (project / "conda-recipe").mkdir()
     (project / "conda-recipe/meta.yaml").touch()
     git(project, "tag", "1.2.3")
@@ -233,15 +239,25 @@ def test_conda(project: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert not (project / "dist").exists()
 
 
-def test_cli_guard(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(sys, "version_info", (3, 10))
+@pytest.mark.parametrize("minor", [9, 10])
+def test_cli_guard(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    minor: int,
+) -> None:
+    monkeypatch.setattr(sys, "version_info", (3, minor))
     assert main() == 2
+    assert "require Python 3.11 or later" in capsys.readouterr().err
 
 
 def test_send_selection(
     project: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    configure(project, 'profile="ionbus"\nconda_outputs=["base","extra"]')
+    configure(
+        project,
+        'conda_channels=["conda-forge","ionbus"]\n'
+        'anaconda_user="ionbus"\nconda_outputs=["base","extra"]',
+    )
     (project / "conda-recipe").mkdir()
     (project / "conda-recipe/meta.yaml").touch()
     (project / ".gitignore").write_text("dist/\n")
@@ -353,7 +369,7 @@ def test_all_blockers(
 def test_dirty_artifact_never_selected(
     project: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    configure(project, 'profile="ionbus"')
+    configure(project, 'anaconda_user="ionbus"')
     (project / "conda-recipe").mkdir()
     (project / "conda-recipe/meta.yaml").touch()
     (project / ".gitignore").write_text("dist/\n")

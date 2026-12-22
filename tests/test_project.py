@@ -208,7 +208,7 @@ def test_real_build(
         "examples/nested/demo.py",
         "helpers/tool.py",
         "benchmarks/run.py",
-        "tests/skip.py",
+        "tests/test_skip.py",
         "docs/info.md",
         "data/file.json",
         "hidden.py",
@@ -220,6 +220,9 @@ def test_real_build(
         path = base / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.touch()
+    if src:
+        (flat / "tests").mkdir()
+        (flat / "tests/test_external.py").touch()
     assert run(INIT) == 0
     assert (
         "from ionbus_build.files import package_options"
@@ -274,7 +277,7 @@ def test_real_build(
         ]:
             assert "tiny_tools/" + name in wheel.namelist()
         for name in [
-            "tests/skip.py",
+            "tests/test_skip.py",
             "hidden.py",
             "skip.txt",
             "py.typed",
@@ -290,6 +293,7 @@ def test_real_build(
             "tiny_tools-1.2.3.dist-info/METADATA"
         )
     with tarfile.open(next((flat / "dist").glob("*.tar.gz"))) as archive:
+        assert not any("/tests/" in n for n in archive.getnames())
         assert any(
             n.endswith("/requirements.txt") for n in archive.getnames()
         )
@@ -519,3 +523,134 @@ def test_legacy_file_import() -> None:
     from ionbus_build.release.files import package_options as original
 
     assert package_options is original
+
+
+def test_manifest_review(
+    flat: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    manifest = flat / "MANIFEST.in"
+    manifest.write_text("exclude helpers.py\n")
+    assert run(INIT) == 1
+    assert "REVIEW MANIFEST.in" in capsys.readouterr().out
+    git(flat, "add", ".")
+    before = snapshot(flat)
+    assert run(["check", "--files"]) == 1
+    assert "REVIEW MANIFEST.in" in capsys.readouterr().out
+    assert snapshot(flat) == before
+    assert manifest.read_text() == "exclude helpers.py\n"
+    manifest.unlink()
+    assert run(["check"]) == 0
+
+
+@pytest.mark.parametrize("src", [False, True])
+@pytest.mark.parametrize("automatic", [True, False])
+def test_readme_selection(
+    flat: Path,
+    helper: Path,
+    src: bool,
+    automatic: bool,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    base = flat
+    if src:
+        base = flat / "src/tiny_tools"
+        base.mkdir(parents=True)
+        (flat / "__init__.py").rename(base / "__init__.py")
+    (flat / "README_PIP.md").write_text("Metadata description")
+    defaults = {"README_AI.md", "README_blah.md", "docs/ReadMe_Extra.MD"}
+    for name in defaults | {
+        "notes.md",
+        "README_keep.md",
+        "README_skip.md",
+        "private/README.md",
+        "README.md.bak",
+    }:
+        target = base / name
+        target.parent.mkdir(exist_ok=True)
+        target.touch()
+    assert run(INIT) == 0
+    config = flat / "pyproject.toml"
+    assert "include_readmes = true" in config.read_text().splitlines()
+    if not automatic:
+        config.write_text(
+            config.read_text().replace(
+                "include_readmes = true", "include_readmes = false"
+            )
+        )
+    with config.open("a") as stream:
+        stream.write(
+            'include_files = ["README_keep.md", "README_skip.md"]\n'
+            'exclude_files = ["README_skip.md"]\n'
+            'exclude_directories = ["private"]\n'
+        )
+    git(flat, "add", ".")
+    assert run(["check", "--files"]) == 0
+    report = capsys.readouterr().out
+    expected = {"README_keep.md"}
+    if automatic:
+        expected.update(defaults)
+        if not src:
+            expected.add("README_PIP.md")
+    subprocess.run(
+        [sys.executable, "-m", "build", "--no-isolation"],
+        env=dict(
+            os.environ,
+            PYTHONPATH=str(helper),
+            IONBUS_BUILD_VERSION_TINY_TOOLS="1.2.3",
+        ),
+        check=True,
+    )
+    with zipfile.ZipFile(next((flat / "dist").glob("*.whl"))) as wheel:
+        actual = {
+            n.removeprefix("tiny_tools/")
+            for n in wheel.namelist()
+            if n.startswith("tiny_tools/") and not n.endswith(".py")
+        }
+        assert actual == expected
+        assert b"Metadata description" in wheel.read(
+            "tiny_tools-1.2.3.dist-info/METADATA"
+        )
+    for name in defaults | {
+        "README_keep.md",
+        "README_skip.md",
+        "private/README.md",
+    }:
+        assert (f"FILE tiny_tools/{name} " in report) == (name in expected)
+
+
+def test_readme_flag_requires_boolean(flat: Path) -> None:
+    assert run(INIT) == 0
+    config = flat / "pyproject.toml"
+    config.write_text(
+        config.read_text().replace(
+            "include_readmes = true", 'include_readmes = "false"'
+        )
+    )
+    with pytest.raises(ValueError, match="include_readmes must be a boolean"):
+        load_config(flat)
+
+
+@pytest.mark.parametrize("conda", [True, False])
+def test_optional_settings_example(flat: Path, conda: bool) -> None:
+    args = [*INIT, "--conda"] if conda else INIT
+    assert run(args) == 0
+    config = flat / "pyproject.toml"
+    original = load_config(flat)
+    assert original.account is None
+    lines = config.read_text().split("[tool.ionbus-build]\n")[1].splitlines()
+    settings = [
+        line.removeprefix("# ")
+        for line in lines
+        if " = " in line or line.startswith("# [tool.")
+    ]
+    assert "[tool.ionbus-build.version]" in settings
+    assert all(
+        any(line.startswith(key + " = ") for line in settings)
+        for key in original.policy.__dataclass_fields__
+    )
+    header = config.read_text().split("[tool.ionbus-build]")[0]
+    config.write_text(header + "[tool.ionbus-build]\n" + "\n".join(settings))
+    example = load_config(flat)
+    assert example.policy == original.policy
+    assert example.account == "your-organization"
+    assert example.channels == ("conda-forge", "ionbus")

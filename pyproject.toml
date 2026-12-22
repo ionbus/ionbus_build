@@ -24,7 +24,10 @@ ionbus-build = "ionbus_build.release:main"
 release = ["build", "twine", "packaging", "keyring", "conda-package-streaming"]
 
 [tool.ionbus-build]
-profile = "ionbus"
+conda_channels = ["conda-forge", "ionbus"]
+anaconda_user = "ionbus"
+include_readmes = true
+exclude_directories = ["archive", "feedback"]
 conda_outputs = ["ionbus-build", "ionbus-build-release"]
 
 [tool.pytest.ini_options]

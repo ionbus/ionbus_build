@@ -1,7 +1,7 @@
 # IonBus Build design for versioning and releases
 
 This document describes the shared implementation and the remaining
-consumer migrations. See the [release guide](README.md#build-and-publish)
+consumer migrations. See the [release guide](README_RELEASE.md#build-and-publish)
 for commands. The [prior review](archive/iurp_feedback.md) is historical.
 
 IonBus Build provides version calculation, tagging rules and a release
@@ -23,7 +23,7 @@ All six projects use Python 3.11+ for packaging and release operations.
 ## Project setup commands
 
 `ionbus-build check` and `ionbus-build init` use one read-only planner.
-See the [setup guide](README.md#check-or-create-packaging-files) for
+See the [setup guide](README_SETUP.md#check-or-create-packaging-files) for
 options. Neither executes user code or modifies Git. `check` only reports
 findings. `init` creates missing files after validating the complete plan.
 Both use `--diff` for read-only unified diffs of planned files and simple
@@ -67,7 +67,7 @@ must not prevent creation of a missing `setup.py`, or vice versa.
 | `pyproject.toml` | Generate setuptools build requirements, project name, dynamic version and chosen dependency source. | Keep all contents. Report a fixed version, conflicting provider or missing settings and show suggested TOML edits. |
 | `setup.py` | Generate the consumer `get_version()` call and package mapping. | Preserve custom logic. Show the expected integration snippet for review without executing it. |
 | `requirements.txt` | Unless `--no-requirements-file` is supplied, create a commented starter file and configure dynamic dependencies when generating TOML. | Reuse a compatible runtime list for new TOML. Preserve any dependency source already configured in existing TOML. |
-| `.gitignore` | Create the [generated-file rules](README.md#2-supply-the-version-to-setuptools). | List missing patterns for the user to add. |
+| `.gitignore` | Create the [generated-file rules](README_SETUP.md#2-supply-the-version-to-setuptools). | List missing patterns for the user to add. |
 | `conda-recipe/meta.yaml` | Only with `--conda`, generate the scoped version lookup, build command, host requirements and import test. | Preserve the recipe, including custom paths and multiple outputs. Report missing integration settings. |
 
 Require a Git root. For a flat package the folder must match the import.
@@ -77,9 +77,16 @@ and flag untracked build inputs even when personal rules hide them.
 Use README_PIP.md, then README.md when available for Python metadata.
 Set Conda summary, homepage and license independently under about.
 
-Use the same [file selection](README.md#choose-installed-files) for
+Use the same [file selection](README_SETUP.md#choose-installed-files) for
 `check --files` and generated `setup.py`. Include nested Python even
-without initializers. Only include other package data by explicit rule.
+without initializers. Include case-insensitive `README*.md` files under
+the package root unless `include_readmes = false`. This switch controls
+automatic selection only. Explicit inclusions still apply and exclusions
+win. Keep `[project].readme` independent of installed file selection.
+Only include other package data by explicit rule.
+IonBus Build uses these rules itself. Include Python tests by default.
+Apply explicit exclusions to setuptools source discovery as well as the
+wheel so its automatic test discovery cannot restore excluded files.
 
 Leave existing application code, README files, `MANIFEST.in` and other project
 files alone. Report missing referenced files. Use the inline consumer templates in
@@ -163,7 +170,7 @@ lists for review. Never combine file-based and inline runtime dependencies.
 Keep an empty starter file for projects without dependencies.
 Check direct references, exact pins and likely development tools.
 Generated recipes consume `IONBUS_BUILD_CONDA_RUN` from the CLI, computed
-from runtime metadata at build time. See the [mapping rules](README.md#where-runtime-dependencies-go).
+from runtime metadata at build time. See the [mapping rules](README_SETUP.md#where-runtime-dependencies-go).
 Validate the same conversions before tagging. Preserve existing recipes,
 including manual dependency mappings. Download channels and upload
 accounts are independent.
@@ -179,7 +186,7 @@ CREATE  conda-recipe/meta.yaml      review runtime dependencies
 ```
 
 End with the files created or skipped, required manual edits and a link
-to [build verification](README.md#3-build-and-verify). Distinguish
+to [build verification](README_SETUP.md#3-build-and-verify). Distinguish
 incomplete setup from success with a nonzero exit status.
 
 Static inspection covers common setuptools calls and literal recipe lists.
@@ -275,7 +282,7 @@ Keep these imports stable for 1.x consumers. Both calls require Python
 - `ionbus_build.version.get_version()` resolves the version and writes
   the generated version module.
 - `ionbus_build.files.package_options(module, directory=".")` returns
-  setuptools keyword arguments for [file selection](README.md#choose-installed-files).
+  setuptools keyword arguments for [file selection](README_SETUP.md#choose-installed-files).
   Call it after version generation so the generated module is included.
   Pass the package directory relative to the project root for a src layout.
   Keep the original `ionbus_build.release.files` import working.
@@ -817,7 +824,7 @@ credentials. Report remote status in publishing dry runs. By default,
 print the manual push command after publication.
 
 Maintain the shared release instructions in
-[Build and publish](README.md#build-and-publish). Migrated repositories
+[Build and publish](README_RELEASE.md#build-and-publish). Migrated repositories
 link there and document their own prerequisites locally.
 
 Accept `--push` only with `all` or a send mode. Reject `--allow-unpushed`
@@ -899,15 +906,17 @@ duplicate or mismatched output blocks the entire combined upload.
 Use `[tool.ionbus-build]` in `pyproject.toml`. Outside projects default
 to the `conda-forge` channel with no Anaconda account. Skip Conda steps
 when there is no recipe. Projects can use the standard marker rules or
-supply an explicit version. The IonBus profile configures distribution
-settings independently of the legacy Git API policy.
-
-The `ionbus` profile selects the `conda-recipe` directory, channels
-`conda-forge` then `ionbus`, and the `ionbus` Anaconda account.
+supply an explicit version. Set dependency channels and the upload account
+independently, as shown for an IonBus project below.
 
 ```toml
 [tool.ionbus-build]
-profile = "ionbus"
+# File selection defaults. Generated projects show include_readmes.
+include_readmes = true
+include_extensions = []
+include_files = []
+exclude_directories = []
+exclude_files = []
 
 # Optional overrides for a hypothetical example-tools distribution.
 import_name = "example_tools"

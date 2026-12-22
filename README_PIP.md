@@ -5,7 +5,7 @@ IonBus Build derives a shared version from Git, checks the wheel, source
 archive and Conda packages, and uploads them to the requested destinations.
 Without a Conda recipe, it builds Python distributions only.
 
-Start with the [setup checklist](https://github.com/ionbus/ionbus_build#minimum-setup-checklist).
+Start with the [setup checklist](https://github.com/ionbus/ionbus_build/blob/main/README_SETUP.md#minimum-setup-checklist).
 The 1.0 templates use one `requirements.txt` for Python and Conda runtime
 dependencies. Use `--no-requirements-file` for inline project dependencies.
 The Conda recipe supplies its own summary and build tools.
@@ -36,7 +36,7 @@ available separately on PyPI. The Conda release package includes both.
 For just the version and tag APIs, use
 `conda install -c conda-forge -c ionbus ionbus-build` or
 `python -m pip install ionbus-build`. See the
-[release setup](https://github.com/ionbus/ionbus_build#quick-start)
+[release setup](https://github.com/ionbus/ionbus_build/blob/main/README_SETUP.md#installation)
 for Pixi and publishing credentials.
 
 ## Check an existing project or start a new one
@@ -50,14 +50,23 @@ ionbus-build init --requires-python ">=3.9" --conda --dry-run
 
 Omit `--dry-run` to create missing files. Existing files stay unchanged.
 Use `ionbus-build check --files` to preview Python files in all subdirectories
-and any data selected in `pyproject.toml`. Keep `_version.py` ignored and
+and any data selected in `pyproject.toml`. The package includes
+`README*.md` files recursively by default, including `README_AI.md`.
+Set `include_readmes = false` under `[tool.ionbus-build]` to opt out.
+Python tests ship by default.
+Set `exclude_directories = ["tests"]` under `[tool.ionbus-build]` to
+omit them from both distributions. Keep `_version.py` ignored and
 track the setup inputs, including the selected README.
-Review [setup options and exit codes](https://github.com/ionbus/ionbus_build#check-or-create-packaging-files)
+Review [setup options and exit codes](https://github.com/ionbus/ionbus_build/blob/main/README_SETUP.md#check-or-create-packaging-files)
 before publishing.
 
 ## Add it to your build
 
-Build with Python 3.11 or later. Merge these settings into your project's
+Use Python 3.11+ for builds, including source and editable installs.
+If your project supports Python 3.9 or 3.10, keep that runtime minimum
+in `requires-python` and publish a compatible wheel for those users.
+
+Merge these settings into your project's
 `pyproject.toml`, keeping its name and other build requirements. Remove
 any fixed `version` when you make it dynamic.
 
@@ -103,7 +112,7 @@ later the build gets a version such as `1.2.4.dev1+gabc123`. Local edits
 add `.dirty` to development versions.
 
 An unbuilt submodule must import without `_version.py`. The
-[setup guide](https://github.com/ionbus/ionbus_build/blob/main/README.md)
+[setup guide](https://github.com/ionbus/ionbus_build/blob/main/README_SETUP.md#2-supply-the-version-to-setuptools)
 shows how to expose `__version__` with an `"unknown"` fallback.
 Other projects can keep their package layout and pass a relative
 `version_file` path to `get_version()`.
@@ -131,8 +140,8 @@ When a Conda recipe exists, `all` includes Conda. Use `build-pip` and
 `send-pip` for a PyPI-only release.
 
 Preview the full workflow with `ionbus-build release all --tag --push --dry-run`.
-See [Build and publish](https://github.com/ionbus/ionbus_build#build-and-publish)
+See [Build and publish](https://github.com/ionbus/ionbus_build/blob/main/README_RELEASE.md#build-and-publish)
 for manual pushes and recovery after a failed upload or tag push.
 
-See the [setup and versioning guide](https://github.com/ionbus/ionbus_build/blob/main/README.md)
+See the [release guide](https://github.com/ionbus/ionbus_build/blob/main/README_RELEASE.md)
 for first builds, prefixed tags, Conda and release previews.

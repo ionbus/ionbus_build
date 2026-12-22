@@ -1,4 +1,0 @@
-include _version.py LICENSE README.md README_PIP.md
-include tests/*.py
-exclude ionbus_build_design.md
-prune archive

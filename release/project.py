@@ -25,7 +25,10 @@ from .recipe_check import PYTHON_RANGE, plan_recipe
 from .setup_plan import Plan, read, safe_path
 
 TOML = "pyproject.toml"
-GUIDE = "https://github.com/ionbus/ionbus_build#3-build-and-verify"
+GUIDE = (
+    "https://github.com/ionbus/ionbus_build/blob/main/"
+    "README_SETUP.md#3-build-and-verify"
+)
 
 
 def table(data: dict[str, Any], key: str) -> dict[str, Any]:
@@ -285,6 +288,12 @@ def plan_project(root: Path, args: argparse.Namespace) -> Plan:
     for path in ("MANIFEST.in", "setup.cfg", "LICENSE"):
         if read(root, path) is not None:
             plan.keep.append(path)
+    if "MANIFEST.in" in plan.keep:
+        plan.review.append(
+            "MANIFEST.in can change the source archive independently of "
+            "pyproject.toml. Compare the archive and wheel with --files "
+            "before removing any rules."
+        )
     if (root / "setup.cfg").exists():
         plan.notes.append(
             "Check existing setup.cfg for conflicting setuptools settings."

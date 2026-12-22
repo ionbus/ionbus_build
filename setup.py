@@ -19,11 +19,10 @@ if spec is None or spec.loader is None:
     raise ImportError("Cannot load local ionbus_build")
 sys.modules["ionbus_build"] = module_from_spec(spec)
 get_version = import_module("ionbus_build.version").get_version
+package_options = import_module("ionbus_build.files").package_options
 
 setup(
     script_name="setup.py",
     version=get_version(project_root=root),
-    packages=["ionbus_build", "ionbus_build.release"],
-    package_dir={"ionbus_build": "."},
-    include_package_data=False,
+    **package_options("ionbus_build"),
 )

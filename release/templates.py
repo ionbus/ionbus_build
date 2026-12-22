@@ -24,6 +24,8 @@ build-backend = "setuptools.build_meta"
 # CHECK The installation name can differ from the import name ({module}).
 name = "{name}"
 # CHECK Use the oldest Python you support at runtime, including in Conda.
+# Builds and editable installs require Python 3.11+. For older supported
+# Python versions, publish a compatible wheel so pip can skip the build.
 requires-python = "{python}"
 {f'readme = "{readme}"' if readme else '# OPTIONAL readme = "README.md"'}
 # Git supplies the version through setup.py.
@@ -44,22 +46,48 @@ dependencies = {file = ["requirements.txt"]}
 [tool.ionbus-build]
 # CHECK Include Python recursively, even without nested __init__.py.
 # Paths start at the package directory. Exclusions take priority.
+# README*.md files (including README_AI.md) ship by default at every
+# level of the package, regardless of case.
+# OPTIONAL Change to false to disable automatic README inclusion.
+include_readmes = true
 # OPTIONAL Include data by suffix or path. Uncomment examples as needed.
 # include_extensions = [".md", ".pkl.gz"]
 # include_files = ["config/defaults.yaml", "resources/*.json"]
 # exclude_directories = ["tests"]
 # exclude_files = ["private.py", "notes.md"]
+
+# OPTIONAL Override the import name or the Git release destination.
 """
-    if module != name.replace("-", "_"):
-        content += f'import_name = "{module}"\n'
-    if conda and name.lower() != name:
-        content += f'conda_outputs = ["{name.lower()}"]\n'
+    prefix = "# " if module == name.replace("-", "_") else ""
+    content += f'{prefix}import_name = "{module}"\n'
+    content += """# branch = "main"
+# remote = "origin"
+
+# OPTIONAL Conda settings. No upload account is set by default.
+# conda_recipe = "conda-recipe"
+# List every output for a multi-output recipe.
+"""
+    prefix = "" if conda and name.lower() != name else "# "
+    content += f'{prefix}conda_outputs = ["{name.lower()}"]\n'
     if conda:
         content += """# CHECK These channels supply build dependencies.
-# The upload destination is independent of the download channels.
 conda_channels = ["conda-forge", "ionbus"]
 # EDIT Before uploading to Anaconda.org, uncomment and set your account.
-# anaconda_user = "your-organization"
+"""
+    else:
+        content += """# conda_channels = ["conda-forge", "ionbus"]
+# The upload account is independent of the download channels.
+"""
+    content += """# anaconda_user = "your-organization"
+
+# OPTIONAL Uncomment the table header and the version settings you need.
+# Keep these below the other IonBus Build settings.
+# [tool.ionbus-build.version]
+# tag_prefix = ""  # Use "v" for tags like v1.2.3.
+# rules = "standard"  # or "legacy"
+# marker_matching = "exact"  # or "prefix"
+# unknown_markers = "raise"  # or "ignore"
+# ignore_issue_references = true  # Ignore issue numbers like #123.
 """
     return content
 

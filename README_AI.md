@@ -13,10 +13,13 @@ changes. For a new root package or single `src/` package, preview
 the project's actual supported minimum and omit `--conda` if unnecessary.
 Use the default `requirements.txt` unless inline metadata is requested
 with `--no-requirements-file`. If the minimum
-is unknown, ask. See [setup options](README.md#check-or-create-packaging-files).
+is unknown, ask. See [setup options](README_SETUP.md#check-or-create-packaging-files).
 
 Run `check --files` to review recursive Python discovery, including
-directories without initializers. Check `include_extensions`, `include_files`,
+directories without initializers. Case-insensitive `README*.md` files
+under the package root ship automatically, including `README_AI.md`.
+Set `include_readmes = false` in `[tool.ionbus-build]` to opt out.
+Check `include_extensions`, `include_files`,
 `exclude_directories` and `exclude_files` in `[tool.ionbus-build]`. Confirm
 the flat repository name matches the import. Verify tracked inputs even
 when ignored locally. Keep generated `_version.py` ignored in the repository.
@@ -32,7 +35,7 @@ commit or tag in a working checkout. Never push, even to a local test
 remote. Leave publication and tag pushes to the maintainer.
 
 Use this guide to integrate `ionbus-build` into a Python project or maintain
-the helper itself. Start with the [minimum setup checklist](README.md#minimum-setup-checklist)
+the helper itself. Start with the [minimum setup checklist](README_SETUP.md#minimum-setup-checklist)
 and the setuptools example. The [design](ionbus_build_design.md) records migration status
 and implementation details. Check current behavior against the code before acting.
 
@@ -48,7 +51,7 @@ Check Git and the project's build requirements separately. The extra
 includes archive verification, but omits `conda-build` and `anaconda-client`.
 Only the latter is available as a current PyPI package. For Conda work,
 check for `conda-build` before building and `anaconda` before uploading.
-See [alternative setup](README.md#alternative-setup) for installation details.
+See [alternative setup](README_SETUP.md#alternative-setup) for installation details.
 
 If a recipe exists, `all` includes Conda. For a requested PyPI-only
 release, use `build-pip` and `send-pip`. If Conda tools are missing for
@@ -75,7 +78,7 @@ Omit `--tag` in both commands if HEAD already carries the release tag.
 Let the CLI calculate new versions. If an existing project appears to
 have no prior release, check `git tag --merged HEAD` and the checkout
 history before considering an override. See the
-[release guide](README.md#build-and-publish) for setup and recovery.
+[release guide](README_RELEASE.md#build-and-publish) for setup and recovery.
 
 ## IonBus layout rule
 
@@ -100,6 +103,9 @@ Use Python 3.11+ for builds, editable installs and release previews. Keep
 the base package and tag API importable on Python 3.9+. Do not raise a
 consumer's runtime minimum solely for this build dependency. On 3.9 and
 3.10 the CLI prints the minimum version and exits with status 2.
+For pip users on those versions, publish a compatible wheel. Installing
+from an sdist requires Python 3.11+. Keep Conda's `host` Python at 3.11+
+and match `run` to the project's `requires-python` constraint.
 
 ## Integrate a consuming project
 
@@ -131,7 +137,7 @@ Preserve the project's runtime dependency format. Use either inline
 `[tool.setuptools.dynamic]` pointing to a tracked `requirements.txt`.
 For file-based projects, check that the sdist contains the file and
 that wheel `Requires-Dist` entries match the intended dependencies.
-See [both examples](README.md#where-runtime-dependencies-go).
+See [both examples](README_SETUP.md#where-runtime-dependencies-go).
 
 For IonBus packages, use `README.md` for the repository guide and
 `README_PIP.md` for the shorter PyPI description. Set
@@ -222,7 +228,7 @@ accepts Conda's `PKG_VERSION` when `PKG_NAME` matches. Keep existing release
 automation until the replacement can execute every required step.
 
 Generated recipes consume `IONBUS_BUILD_CONDA_RUN` during render and build.
-Review [mapping directives](README.md#where-runtime-dependencies-go) and
+Review [mapping directives](README_SETUP.md#where-runtime-dependencies-go) and
 the separate Conda `about` fields. Set download channels explicitly with
 conda-forge first. Only set the upload account when supplied by the owner.
 
@@ -330,11 +336,13 @@ remote and give the maintainer the printed Git command for recovery.
 ## Maintain IonBus Build itself
 
 This repository is a special case. Its `setup.py` loads the local helper
-directly to avoid a circular build dependency. Keep that bootstrap here. For
-ordinary consumers use the public import shown above.
+directly to avoid a circular build dependency. Keep that bootstrap here.
+Use the shared `package_options` rules in `pyproject.toml`. Python tests
+ship by default. Check both the wheel and sdist when excluding directories.
+For ordinary consumers use the public import shown above.
 
 When migrating a consumer, link its maintainer docs to the
-[shared release guide](https://github.com/ionbus/ionbus_build#build-and-publish).
+[shared release guide](https://github.com/ionbus/ionbus_build/blob/main/README_RELEASE.md#build-and-publish).
 Keep only project-specific instructions there. For IonBus Build itself,
 replace `ionbus-build` with `python .` in the quick start to exercise
 the checkout's CLI.
